@@ -2,10 +2,10 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Skrin log masuk 3 tab (Log masuk · Kod OTP · Akaun baharu) & buang nota kaki — 1 Disember 2026:
+Skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026:
 
-- [x] `portal/main.tsx`, `src/app/globals.css`: 3 tab bersih **`Log masuk`**, **`Kod OTP`** (`signInWithOtp` + `verifyOtp`) dan **`Akaun baharu`** (`signUp` + sokongan `verifyOtp` signup); buang teks nota kaki _"Hanya akaun berizin boleh melihat data…"_
-- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**, semakan visual desktop & telefon (`overflow: false`).
+- [x] `portal/main.tsx`, `src/app/globals.css`: 2 tab bersih **`Log masuk`** (e-mel + kata laluan) dan **`Akaun baharu`** (e-mel → kod OTP dengan `shouldCreateUser: true` + `verifyOtp`); buang teks nota kaki _"Hanya akaun berizin boleh melihat data…"_
+- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**.
 
 Pembetulan punca masih perlahan (bootstrap 1 RPC, pengecilan payload, cache tab & O(N²)) — 1 Disember 2026 (dideploy: commit `df582b6`, Pages `#46617850585`, migrasi 56 dipasang):
 

@@ -1,7 +1,7 @@
 import { Component, type ReactNode, useEffect, useState, FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/components/app';
-import { Dataset, passwordProblem } from '../src/lib/core';
+import { Dataset } from '../src/lib/core';
 import { demoData } from '../src/lib/demo';
 import { resolveLogoUrl } from '../src/lib/data';
 import { installTransport } from '../src/lib/transport';
@@ -85,18 +85,15 @@ function Root() {
   const [loaded, setLoaded] = useState<Loaded | null>(null),
     [loading, setLoading] = useState(true),
     [message, setMessage] = useState(''),
-    [fullName, setFullName] = useState(''),
     [email, setEmail] = useState(''),
     [password, setPassword] = useState(''),
-    [confirmPassword, setConfirmPassword] = useState(''),
     [token, setToken] = useState(''),
-    [otpMode, setOtpMode] = useState<'email' | 'signup' | null>(null),
+    [otpSent, setOtpSent] = useState(false),
     [busy, setBusy] = useState(false),
     // Lalai: kekal log masuk (iPad/telefon sendiri); peranti kongsi boleh membuang tanda.
     [trusted, setTrusted] = useState(localStorage.getItem('aqr.trusted') !== 'no'),
-    [authTab, setAuthTab] = useState<'login' | 'otp' | 'register'>('login'),
+    [authTab, setAuthTab] = useState<'login' | 'register'>('login'),
     [signed, setSigned] = useState(false),
-    [applicantName, setApplicantName] = useState(''),
     // Pemuatan akaun gagal kerana sambungan/sesi (bukan akaun baharu): tawarkan Cuba semula.
     [failed, setFailed] = useState(''),
     [slow, setSlow] = useState(false);
@@ -108,13 +105,12 @@ function Root() {
       setSlow(false);
     };
   }, [loading]);
-  const switchTab = (next: 'login' | 'otp' | 'register') => {
+  const switchTab = (next: 'login' | 'register') => {
     setAuthTab(next);
     setMessage('');
     setPassword('');
-    setConfirmPassword('');
     setToken('');
-    setOtpMode(null);
+    setOtpSent(false);
   };
   const demo = demoAllowed && new URLSearchParams(location.search).get('demo') === '1';
   useEffect(() => {
@@ -161,8 +157,6 @@ function Root() {
           setLoaded(null);
           return;
         }
-        const metaName = String(session.user.user_metadata?.full_name || '').trim();
-        if (metaName) setApplicantName(metaName);
         pendingUser = session.user.id;
         // Jika tab sudah mempunyai cache sesi ini, papar serta-merta sambil menyegarkan di latar.
         const cached = !background && !lastUser ? readTabCache(session.user.id) : null;
@@ -271,22 +265,6 @@ function Root() {
       setMessage('Sila masukkan alamat e-mel.');
       return;
     }
-    if (authTab === 'register') {
-      const cleanName = fullName.trim();
-      if (cleanName.length < 2) {
-        setMessage('Sila isi nama penuh sekurang-kurangnya 2 aksara.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setMessage('Kata laluan dan ulang kata laluan tidak sama.');
-        return;
-      }
-      const problem = passwordProblem(password);
-      if (problem) {
-        setMessage(problem);
-        return;
-      }
-    }
     setBusy(true);
     try {
       localStorage.setItem('aqr.trusted', trusted ? 'yes' : 'no');
@@ -295,48 +273,22 @@ function Root() {
         if (error) throw new Error('E-mel atau kata laluan salah.');
         return;
       }
-      if (authTab === 'otp') {
-        const { error } = await db.auth.signInWithOtp({
-          email: cleanEmail,
-          options: {
-            shouldCreateUser: false,
-            emailRedirectTo: location.origin + location.pathname,
-          },
-        });
-        if (error) throw new Error('Kod OTP tidak dapat dihantar. Semak e-mel atau hubungi admin.');
-        setOtpMode('email');
-        setMessage('Semak e-mel untuk pautan atau kod OTP.');
-        return;
-      }
-      const cleanName = fullName.trim();
-      const { data, error } = await db.auth.signUp({
+      // Akaun baharu → pengesahan melalui kod OTP e-mel (shouldCreateUser: true).
+      const { error } = await db.auth.signInWithOtp({
         email: cleanEmail,
-        password,
         options: {
+          shouldCreateUser: true,
           emailRedirectTo: location.origin + location.pathname,
-          data: { full_name: cleanName, password_set: true },
         },
       });
       if (error) {
-        if (/already registered|already exists/i.test(error.message)) {
-          throw new Error('E-mel ini sudah berdaftar. Sila log masuk pada tab Log masuk.');
-        }
         if (/rate limit|too many/i.test(error.message)) {
           throw new Error('Terlalu banyak cubaan. Cuba semula sebentar lagi.');
         }
-        throw new Error('Pendaftaran gagal. Semak maklumat anda atau hubungi admin.');
+        throw new Error('Kod OTP tidak dapat dihantar. Semak e-mel atau hubungi admin.');
       }
-      // Supabase memulangkan identities kosong jika e-mel sudah wujud semasa pengesahan e-mel aktif.
-      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        throw new Error('E-mel ini sudah berdaftar. Sila log masuk pada tab Log masuk.');
-      }
-      setApplicantName(cleanName);
-      if (!data.session) {
-        setOtpMode('signup');
-        setMessage(
-          'Akaun dicipta. Semak e-mel untuk pautan atau masukkan kod pengesahan di bawah.',
-        );
-      }
+      setOtpSent(true);
+      setMessage('Semak e-mel anda untuk pautan atau kod OTP.');
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Permintaan gagal.');
     } finally {
@@ -345,16 +297,15 @@ function Root() {
   }
   async function verifyOtpCode(e: FormEvent) {
     e.preventDefault();
-    if (!otpMode) return;
     setBusy(true);
     setMessage('');
     const { error } = await db.auth.verifyOtp({
       email: email.trim(),
       token: token.trim(),
-      type: otpMode,
+      type: 'email',
     });
     setBusy(false);
-    if (error) setMessage('Kod tidak sah atau telah tamat tempoh.');
+    if (error) setMessage('Kod OTP tidak sah atau telah tamat tempoh.');
   }
   if (demo) {
     // ?demo=1&role=tutor membuka pratonton terus sebagai tutor (demo pembangunan sahaja).
@@ -429,10 +380,8 @@ function Root() {
           </h1>
           <p className="auth-lead">
             {authTab === 'register' && !signed
-              ? 'Cipta akaun dengan e-mel dan kata laluan untuk memohon akses tutor atau portal keluarga.'
-              : authTab === 'otp' && !signed
-                ? 'Log masuk menggunakan kod pengesahan sekali guna (OTP) ke e-mel anda.'
-                : 'Log masuk dengan e-mel dan kata laluan anda.'}
+              ? 'Masukkan e-mel anda untuk menerima kod OTP pendaftaran akaun baharu.'
+              : 'Log masuk dengan e-mel dan kata laluan anda.'}
           </p>
           {!configured ? (
             <p role="status">
@@ -475,13 +424,7 @@ function Root() {
               <p>Ibu bapa: hubungi admin untuk pautan anak. Tutor: mohon akses di bawah.</p>
               <label>
                 Nama penuh
-                <input
-                  name="name"
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  defaultValue={applicantName || fullName}
-                />
+                <input name="name" required minLength={2} maxLength={120} />
               </label>
               <input type="hidden" name="academy" value="aqr" />
               <button className="primary" disabled={busy}>
@@ -506,15 +449,6 @@ function Root() {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={authTab === 'otp'}
-                  className={authTab === 'otp' ? 'active' : ''}
-                  onClick={() => switchTab('otp')}
-                >
-                  Kod OTP
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={authTab === 'register'}
                   className={authTab === 'register' ? 'active' : ''}
                   onClick={() => switchTab('register')}
@@ -523,21 +457,6 @@ function Root() {
                 </button>
               </div>
               <form onSubmit={submitAuth}>
-                {authTab === 'register' && (
-                  <label>
-                    Nama penuh
-                    <input
-                      type="text"
-                      autoComplete="name"
-                      placeholder="Nama penuh anda"
-                      required
-                      minLength={2}
-                      maxLength={120}
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                    />
-                  </label>
-                )}
                 <label>
                   E-mel
                   <input
@@ -549,40 +468,21 @@ function Root() {
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </label>
-                {authTab !== 'otp' && (
+                {authTab === 'login' && (
                   <label>
                     Kata laluan
                     <input
                       type="password"
-                      autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
-                      placeholder={
-                        authTab === 'register' ? 'Min. 10 aksara (huruf & nombor)' : undefined
-                      }
+                      autoComplete="current-password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                     />
                   </label>
                 )}
-                {authTab === 'register' && (
-                  <label>
-                    Ulang kata laluan
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                    />
-                  </label>
-                )}
                 {authTab === 'login' && (
                   <p className="auth-hint">
-                    Lupa kata laluan? Hubungi admin AQR atau{' '}
-                    <button type="button" className="auth-link" onClick={() => switchTab('otp')}>
-                      guna Kod OTP
-                    </button>
-                    .
+                    Lupa kata laluan? Hubungi admin AQR untuk penetapan semula kata laluan.
                   </p>
                 )}
                 <label className="check-label">
@@ -594,16 +494,10 @@ function Root() {
                   Kekalkan log masuk pada peranti ini
                 </label>
                 <button className="primary" disabled={busy}>
-                  {busy
-                    ? 'Memproses…'
-                    : authTab === 'register'
-                      ? 'Daftar akaun baharu'
-                      : authTab === 'otp'
-                        ? 'Hantar kod OTP'
-                        : 'Log masuk'}
+                  {busy ? 'Memproses…' : authTab === 'register' ? 'Hantar kod OTP' : 'Log masuk'}
                 </button>
               </form>
-              {otpMode && (
+              {authTab === 'register' && otpSent && (
                 <form onSubmit={verifyOtpCode} className="auth-code">
                   <label>
                     Kod OTP daripada e-mel
@@ -616,7 +510,7 @@ function Root() {
                       required
                     />
                   </label>
-                  <button disabled={busy}>Sahkan kod</button>
+                  <button disabled={busy}>Sahkan kod OTP</button>
                 </form>
               )}
             </>

@@ -2,13 +2,13 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Kemaskini skrin log masuk: 3 tab (Log masuk · Kod OTP · Akaun baharu) & buang nota kaki — 1 Disember 2026 (tiada migrasi)
+## Kemaskini skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026 (tiada migrasi)
 
-Permintaan pengguna: (1) kekalkan fungsi **Kod OTP** di samping tab **Akaun baharu** (e-mel + kata laluan); (2) buang teks nota kaki _"Hanya akaun berizin boleh melihat data. Log keluar selepas menggunakan peranti berkongsi."_
+Permintaan pengguna: buang tab OTP pada paparan log masuk (dahulu gagal untuk akaun baharu kerana `shouldCreateUser: false`), tukar tab kedua kepada **Akaun baharu → OTP** (`shouldCreateUser: true`), dan buang nota kaki _"Hanya akaun berizin boleh melihat data. Log keluar selepas menggunakan peranti berkongsi."_
 
-- **`portal/main.tsx`, `src/app/globals.css`**: 3 tab sebaris (`Log masuk` | `Kod OTP` | `Akaun baharu`). `Log masuk` guna e-mel + kata laluan dengan pintasan `guna Kod OTP`; `Kod OTP` guna `signInWithOtp` + `verifyOtp({ type: 'email' })`; `Akaun baharu` guna `signUp` (`Nama penuh`, `E-mel`, `Kata laluan` min. 10 aksara, `Ulang kata laluan`) dan memaparkan kotak pengesahan kod (`verifyOtp({ type: 'signup' })`) jika `Confirm email` aktif di Supabase. Teks nota kaki bawah dibuang.
-- **`src/components/app.tsx`, `portal/client.ts`**: buang ayat `"tanpa menunggu kod e-mel"` pada kad kata laluan.
-- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**, semakan visual desktop & telefon (`overflow: false`).
+- **`portal/main.tsx`, `src/app/globals.css`**: 2 tab bersih (`Log masuk` | `Akaun baharu`). `Log masuk` guna e-mel + kata laluan (lupa kata laluan rujuk admin AQR); `Akaun baharu` guna e-mel → **Hantar kod OTP** (`signInWithOtp` dengan `shouldCreateUser: true`) → kotak **Kod OTP daripada e-mel** (`verifyOtp({ type: 'email' })`). Teks nota kaki bawah dibuang.
+- **`src/components/app.tsx`, `portal/client.ts`**: bersihkan ayat rujukan kod e-mel pada kad kata laluan.
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**.
 
 ## Pembetulan punca masih perlahan: bootstrap 1 RPC, pengecilan payload, cache tab & pembetulan O(N²) — 1 Disember 2026 (dideploy: commit df582b6, Pages run 46617850585, aset index-Cl7lMZgO.js; migrasi 56 dipasang)
 

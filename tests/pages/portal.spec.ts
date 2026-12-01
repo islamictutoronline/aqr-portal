@@ -480,11 +480,10 @@ test('admin saves bank details and downloads tutor payslips; tutor sees own pays
   await page.getByRole('button', { name: 'Elaun tutor', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Muat turun payslip saya' })).toBeVisible();
 });
-test('login supports Log masuk (password), Kod OTP, and Akaun baharu tabs cleanly', async ({
-  page,
-}) => {
+test('login uses password and Akaun baharu uses OTP without extra footnote', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Selamat kembali ke AQR' })).toBeVisible();
+  await expect(page.getByText('Hanya akaun berizin boleh melihat data.')).toHaveCount(0);
   // CI membina tanpa sambungan Supabase; borang log masuk hanya wujud apabila dikonfigurasi.
   test.skip(
     (await page.getByText('Portal belum dikonfigurasi').count()) > 0,
@@ -494,22 +493,12 @@ test('login supports Log masuk (password), Kod OTP, and Akaun baharu tabs cleanl
     'aria-selected',
     'true',
   );
+  await expect(page.getByRole('tab', { name: 'Kod OTP' })).toHaveCount(0);
   await expect(page.getByLabel('Kata laluan', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'guna Kod OTP' }).click();
-  await expect(page.getByRole('tab', { name: 'Kod OTP' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', { name: 'Hantar kod OTP' })).toBeVisible();
   await page.getByRole('tab', { name: 'Akaun baharu' }).click();
   await expect(page.getByRole('heading', { name: 'Daftar akaun baharu' })).toBeVisible();
-  await expect(page.getByLabel('Nama penuh')).toBeVisible();
-  await expect(page.getByLabel('Ulang kata laluan')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Daftar akaun baharu' })).toBeVisible();
-  // Pengesahan kata laluan tidak sepadan sebelum menghubungi pelayan.
-  await page.getByLabel('Nama penuh').fill('Tutor Baharu');
-  await page.getByLabel('E-mel').fill('tutor.baharu@contoh.test');
-  await page.getByLabel('Kata laluan', { exact: true }).fill('AqrTutor2026');
-  await page.getByLabel('Ulang kata laluan').fill('Lain2026999');
-  await page.getByRole('button', { name: 'Daftar akaun baharu' }).click();
-  await expect(page.getByRole('status')).toContainText('tidak sama');
+  await expect(page.getByLabel('Kata laluan', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Hantar kod OTP' })).toBeVisible();
 });
 test('tutor is reminded to set a password and can change it in Settings', async ({ page }) => {
   await page.goto('/?demo=1#/dashboard');
