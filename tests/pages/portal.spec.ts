@@ -480,7 +480,7 @@ test('admin saves bank details and downloads tutor payslips; tutor sees own pays
   await page.getByRole('button', { name: 'Elaun tutor', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Muat turun payslip saya' })).toBeVisible();
 });
-test('password is the default sign-in and the email-code choice is remembered', async ({
+test('login uses email + password only and second tab is Akaun baharu (no Kod e-mel)', async ({
   page,
 }) => {
   await page.goto('/');
@@ -490,18 +490,25 @@ test('password is the default sign-in and the email-code choice is remembered', 
     (await page.getByText('Portal belum dikonfigurasi').count()) > 0,
     'Supabase tidak dikonfigurasi dalam binaan ini',
   );
-  await expect(page.getByRole('tab', { name: 'Kata laluan' })).toHaveAttribute(
+  await expect(page.getByRole('tab', { name: 'Log masuk' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
+  await expect(page.getByRole('tab', { name: 'Kod e-mel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Guna kod e-mel' })).toHaveCount(0);
   await expect(page.getByLabel('Kata laluan', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Guna kod e-mel' }).click();
-  await expect(page.getByRole('button', { name: 'Hantar kod log masuk' })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('tab', { name: 'Kod e-mel' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await page.getByRole('tab', { name: 'Akaun baharu' }).click();
+  await expect(page.getByRole('heading', { name: 'Daftar akaun baharu' })).toBeVisible();
+  await expect(page.getByLabel('Nama penuh')).toBeVisible();
+  await expect(page.getByLabel('Ulang kata laluan')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Daftar akaun baharu' })).toBeVisible();
+  // Pengesahan kata laluan tidak sepadan sebelum menghubungi pelayan.
+  await page.getByLabel('Nama penuh').fill('Tutor Baharu');
+  await page.getByLabel('E-mel').fill('tutor.baharu@contoh.test');
+  await page.getByLabel('Kata laluan', { exact: true }).fill('AqrTutor2026');
+  await page.getByLabel('Ulang kata laluan').fill('Lain2026999');
+  await page.getByRole('button', { name: 'Daftar akaun baharu' }).click();
+  await expect(page.getByRole('status')).toContainText('tidak sama');
 });
 test('tutor is reminded to set a password and can change it in Settings', async ({ page }) => {
   await page.goto('/?demo=1#/dashboard');

@@ -5434,10 +5434,10 @@ export function App({
           forced
             ? 'Admin telah menetapkan semula kata laluan anda. Tetapkan kata laluan baharu sebelum meneruskan.'
             : reminder
-              ? 'Selepas ini log masuk terus dengan e-mel dan kata laluan, tanpa menunggu kod e-mel'
+              ? 'Tetapkan kata laluan untuk log masuk ke portal.'
               : hasPassword
                 ? 'Kata laluan sudah ditetapkan. Isi di bawah untuk menukarnya.'
-                : 'Log masuk dengan e-mel dan kata laluan, tanpa kod e-mel'
+                : 'Isi di bawah untuk menetapkan kata laluan log masuk anda.'
         }
       >
         <form
@@ -5467,9 +5467,7 @@ export function App({
               form.reset();
               setHasPassword(true);
               setMustChange(false);
-              setNotice(
-                'Kata laluan disimpan. Lain kali log masuk dengan e-mel dan kata laluan — tiada kod e-mel diperlukan.',
-              );
+              setNotice('Kata laluan berjaya disimpan.');
             } catch (error) {
               setNotice(error instanceof Error ? error.message : 'Gagal menyimpan');
             } finally {

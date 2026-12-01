@@ -2,6 +2,14 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Buang Kod e-mel (OTP) & gantikan tab kedua kepada Akaun baharu — 1 Disember 2026 (tiada migrasi)
+
+Permintaan pengguna: buang fungsi **Kod e-mel** kerana tidak berfungsi, dan tukarkan tab kedua kepada pendaftaran **Akaun baharu** (e-mel + kata laluan) serta kemas kini semua rujukan berkaitan.
+
+- **`portal/main.tsx`**: buang tab `Kod e-mel`, `Guna kod e-mel`, borang `Kod daripada e-mel`, `signInWithOtp` dan `Tutor baharu? Daftar akaun di sini`. Tab skrin log masuk kini ialah **`Log masuk`** (e-mel + kata laluan; panduan lupa kata laluan merujuk admin AQR) dan **`Akaun baharu`** (`Nama penuh`, `E-mel`, `Kata laluan` min. 10 aksara huruf+nombor, `Ulang kata laluan` → `db.auth.signUp` dengan pengesahan klien & mesej ralat Melayu yang jelas). Nama penuh yang diisi dipraisi secara automatik pada borang permohonan tutor jika akaun baharu belum diluluskan.
+- **`src/components/app.tsx`, `portal/client.ts`**: buang teks rujukan `"tanpa menunggu kod e-mel"` / `"tiada kod e-mel diperlukan"` pada kad kata laluan.
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116** (ujian baharu `login uses email + password only and second tab is Akaun baharu (no Kod e-mel)`), tangkapan skrin desktop & mobile disemak secara visual (`overflow: false`). **Nota Supabase:** pastikan `Confirm email` dimatikan dalam Supabase → Authentication → Providers → Email supaya pendaftaran kata laluan terus aktif tanpa perlu e-mel pengesahan.
+
 ## Pembetulan punca masih perlahan: bootstrap 1 RPC, pengecilan payload, cache tab & pembetulan O(N²) — 1 Disember 2026 (dideploy: commit df582b6, Pages run 46617850585, aset index-Cl7lMZgO.js; migrasi 56 dipasang)
 
 Aduan pengguna: "semak bug kenapa masih slow" (selepas Migrasi 54). Enam punca sebenar ditemui dan dibaiki:

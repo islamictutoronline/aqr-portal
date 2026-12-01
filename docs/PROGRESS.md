@@ -2,6 +2,11 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
+Buang Kod e-mel (OTP) & tab Akaun baharu — 1 Disember 2026:
+
+- [x] `portal/main.tsx`, `portal/client.ts`, `src/components/app.tsx`: buang sepenuhnya tab & aliran `Kod e-mel` (`signInWithOtp`), diganti dengan dua tab bersih **`Log masuk`** dan **`Akaun baharu`** (`Nama penuh`, `E-mel`, `Kata laluan`, `Ulang kata laluan` → `signUp`), serta bersihkan teks rujukan kod e-mel pada kad kata laluan.
+- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**, semakan visual desktop & telefon (`overflow: false`).
+
 Pembetulan punca masih perlahan (bootstrap 1 RPC, pengecilan payload, cache tab & O(N²)) — 1 Disember 2026 (dideploy: commit `df582b6`, Pages `#46617850585`, migrasi 56 dipasang):
 
 - [x] **Migrasi 56** (`supabase/migrations/202612010056_ultra_fast_bootstrap.sql`, `setup-all.sql` = 56 migrasi): 1 RPC `load_portal_bootstrap()` menggabungkan konteks + data dalam 1 permintaan, tapisan `load_portal_data` membuang sesi `scheduled` jauh ke hadapan / `cancelled` / `retracted` / jadual tidak diguna / `snapshot` laporan arkib >2 bulan (dimuat malas melalui `/api/report-snapshot`).

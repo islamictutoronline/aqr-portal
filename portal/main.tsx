@@ -1,7 +1,7 @@
 import { Component, type ReactNode, useEffect, useState, FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/components/app';
-import { Dataset } from '../src/lib/core';
+import { Dataset, passwordProblem } from '../src/lib/core';
 import { demoData } from '../src/lib/demo';
 import { resolveLogoUrl } from '../src/lib/data';
 import { installTransport } from '../src/lib/transport';
@@ -56,14 +56,6 @@ function clearTabCache() {
     // Abaikan jika storan disekat.
   }
 }
-// Kata laluan menjadi cara lalai; kod e-mel untuk kali pertama atau lupa kata laluan.
-function prefersPassword() {
-  try {
-    return localStorage.getItem('aqr.loginMethod') !== 'code';
-  } catch {
-    return true;
-  }
-}
 // Sempadan ralat: elak skrin putih kosong jika berlaku ralat luar jangka pada pelayar.
 class PortalErrorBoundary extends Component<
   { children: ReactNode },
@@ -93,16 +85,16 @@ function Root() {
   const [loaded, setLoaded] = useState<Loaded | null>(null),
     [loading, setLoading] = useState(true),
     [message, setMessage] = useState(''),
+    [fullName, setFullName] = useState(''),
     [email, setEmail] = useState(''),
-    [token, setToken] = useState(''),
-    [sent, setSent] = useState(false),
+    [password, setPassword] = useState(''),
+    [confirmPassword, setConfirmPassword] = useState(''),
     [busy, setBusy] = useState(false),
     // Lalai: kekal log masuk (iPad/telefon sendiri); peranti kongsi boleh membuang tanda.
     [trusted, setTrusted] = useState(localStorage.getItem('aqr.trusted') !== 'no'),
-    [register, setRegister] = useState(false),
-    [usePassword, setUsePassword] = useState(prefersPassword),
-    [password, setPassword] = useState(''),
+    [authTab, setAuthTab] = useState<'login' | 'register'>('login'),
     [signed, setSigned] = useState(false),
+    [applicantName, setApplicantName] = useState(''),
     // Pemuatan akaun gagal kerana sambungan/sesi (bukan akaun baharu): tawarkan Cuba semula.
     [failed, setFailed] = useState(''),
     [slow, setSlow] = useState(false);
@@ -114,15 +106,11 @@ function Root() {
       setSlow(false);
     };
   }, [loading]);
-  const pickMethod = (pw: boolean) => {
-    setUsePassword(pw);
-    setSent(false);
+  const switchTab = (next: 'login' | 'register') => {
+    setAuthTab(next);
     setMessage('');
-    try {
-      localStorage.setItem('aqr.loginMethod', pw ? 'password' : 'code');
-    } catch {
-      // Storan pelayar disekat: pilihan tidak diingati, log masuk tetap berfungsi.
-    }
+    setPassword('');
+    setConfirmPassword('');
   };
   const demo = demoAllowed && new URLSearchParams(location.search).get('demo') === '1';
   useEffect(() => {
@@ -169,6 +157,8 @@ function Root() {
           setLoaded(null);
           return;
         }
+        const metaName = String(session.user.user_metadata?.full_name || '').trim();
+        if (metaName) setApplicantName(metaName);
         pendingUser = session.user.id;
         // Jika tab sudah mempunyai cache sesi ini, papar serta-merta sambil menyegarkan di latar.
         const cached = !background && !lastUser ? readTabCache(session.user.id) : null;
@@ -269,39 +259,70 @@ function Root() {
       document.removeEventListener('visibilitychange', visible);
     };
   }, [demo]);
-  async function login(e: FormEvent) {
+  async function submitAuth(e: FormEvent) {
     e.preventDefault();
+    setMessage('');
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setMessage('Sila masukkan alamat e-mel.');
+      return;
+    }
+    if (authTab === 'register') {
+      const cleanName = fullName.trim();
+      if (cleanName.length < 2) {
+        setMessage('Sila isi nama penuh sekurang-kurangnya 2 aksara.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setMessage('Kata laluan dan ulang kata laluan tidak sama.');
+        return;
+      }
+      const problem = passwordProblem(password);
+      if (problem) {
+        setMessage(problem);
+        return;
+      }
+    }
     setBusy(true);
     try {
       localStorage.setItem('aqr.trusted', trusted ? 'yes' : 'no');
-      if (usePassword) {
-        const { error } = await db.auth.signInWithPassword({ email, password });
+      if (authTab === 'login') {
+        const { error } = await db.auth.signInWithPassword({ email: cleanEmail, password });
         if (error) throw new Error('E-mel atau kata laluan salah.');
         return;
       }
-      const { error } = await db.auth.signInWithOtp({
-        email,
+      const cleanName = fullName.trim();
+      const { data, error } = await db.auth.signUp({
+        email: cleanEmail,
+        password,
         options: {
-          shouldCreateUser: register,
-          emailRedirectTo: location.origin + location.pathname,
+          data: { full_name: cleanName, password_set: true },
         },
       });
-      if (error)
-        throw new Error('Pengesahan tidak dapat dihantar. Semak e-mel atau hubungi admin.');
-      setSent(true);
-      setMessage('Semak e-mel untuk pautan atau kod pengesahan.');
-    } catch (e) {
-      setMessage((e as Error).message);
+      if (error) {
+        if (/already registered|already exists/i.test(error.message)) {
+          throw new Error('E-mel ini sudah berdaftar. Sila log masuk pada tab Log masuk.');
+        }
+        if (/rate limit|too many/i.test(error.message)) {
+          throw new Error('Terlalu banyak cubaan. Cuba semula sebentar lagi.');
+        }
+        throw new Error('Pendaftaran gagal. Semak maklumat anda atau hubungi admin.');
+      }
+      // Supabase memulangkan identities kosong jika e-mel sudah wujud semasa pengesahan e-mel aktif.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw new Error('E-mel ini sudah berdaftar. Sila log masuk pada tab Log masuk.');
+      }
+      setApplicantName(cleanName);
+      if (!data.session) {
+        setMessage(
+          'Akaun telah dicipta. Jika tidak terus log masuk, minta admin matikan "Confirm email" dalam Supabase Authentication → Providers → Email.',
+        );
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Permintaan gagal.');
     } finally {
       setBusy(false);
     }
-  }
-  async function verify(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    const { error } = await db.auth.verifyOtp({ email, token, type: 'email' });
-    setBusy(false);
-    if (error) setMessage('Kod tidak sah atau telah tamat tempoh.');
   }
   if (demo) {
     // ?demo=1&role=tutor membuka pratonton terus sebagai tutor (demo pembangunan sahaja).
@@ -371,8 +392,14 @@ function Root() {
             <img src="brand/aqr-emblem.png" alt="" />
           </span>
           <p className="eyebrow">AKADEMI AL-QURAN AR-RIYADH</p>
-          <h1>Selamat kembali ke AQR</h1>
-          <p className="auth-lead">Log masuk untuk melihat kelas, kehadiran dan laporan.</p>
+          <h1>
+            {authTab === 'register' && !signed ? 'Daftar akaun baharu' : 'Selamat kembali ke AQR'}
+          </h1>
+          <p className="auth-lead">
+            {authTab === 'register' && !signed
+              ? 'Cipta akaun dengan e-mel dan kata laluan untuk memohon akses tutor atau portal keluarga.'
+              : 'Log masuk dengan e-mel dan kata laluan anda.'}
+          </p>
           {!configured ? (
             <p role="status">
               Portal belum dikonfigurasi. Pentadbir perlu menyediakan sambungan Supabase.
@@ -404,7 +431,7 @@ function Root() {
                 });
                 setMessage(
                   r.error
-                    ? 'Permohonan gagal. Cuba lagi atau hubungi admin.'
+                    ? r.error.message || 'Permohonan gagal. Cuba lagi atau hubungi admin.'
                     : 'Permohonan direkod. Akses tutor menunggu kelulusan admin.',
                 );
                 setBusy(false);
@@ -414,7 +441,13 @@ function Root() {
               <p>Ibu bapa: hubungi admin untuk pautan anak. Tutor: mohon akses di bawah.</p>
               <label>
                 Nama penuh
-                <input name="name" required minLength={2} maxLength={120} />
+                <input
+                  name="name"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  defaultValue={applicantName || fullName}
+                />
               </label>
               <input type="hidden" name="academy" value="aqr" />
               <button className="primary" disabled={busy}>
@@ -426,34 +459,42 @@ function Root() {
             </form>
           ) : (
             <>
-              {!register && (
-                <div className="auth-tabs" role="tablist" aria-label="Cara log masuk">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={usePassword}
-                    className={usePassword ? 'active' : ''}
-                    onClick={() => pickMethod(true)}
-                  >
-                    Kata laluan
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={!usePassword}
-                    className={!usePassword ? 'active' : ''}
-                    onClick={() => pickMethod(false)}
-                  >
-                    Kod e-mel
-                  </button>
-                </div>
-              )}
-              {register && (
-                <div className="auth-note">
-                  Pendaftaran tutor baharu: kami akan hantar kod pengesahan ke e-mel anda.
-                </div>
-              )}
-              <form onSubmit={login}>
+              <div className="auth-tabs" role="tablist" aria-label="Mod akaun">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authTab === 'login'}
+                  className={authTab === 'login' ? 'active' : ''}
+                  onClick={() => switchTab('login')}
+                >
+                  Log masuk
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authTab === 'register'}
+                  className={authTab === 'register' ? 'active' : ''}
+                  onClick={() => switchTab('register')}
+                >
+                  Akaun baharu
+                </button>
+              </div>
+              <form onSubmit={submitAuth}>
+                {authTab === 'register' && (
+                  <label>
+                    Nama penuh
+                    <input
+                      type="text"
+                      autoComplete="name"
+                      placeholder="Nama penuh anda"
+                      required
+                      minLength={2}
+                      maxLength={120}
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </label>
+                )}
                 <label>
                   E-mel
                   <input
@@ -465,25 +506,34 @@ function Root() {
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </label>
-                {usePassword && !register && (
+                <label>
+                  Kata laluan
+                  <input
+                    type="password"
+                    autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
+                    placeholder={
+                      authTab === 'register' ? 'Min. 10 aksara (huruf & nombor)' : undefined
+                    }
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
+                {authTab === 'register' && (
                   <label>
-                    Kata laluan
+                    Ulang kata laluan
                     <input
                       type="password"
-                      autoComplete="current-password"
+                      autoComplete="new-password"
                       required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
                     />
                   </label>
                 )}
-                {usePassword && !register && (
+                {authTab === 'login' && (
                   <p className="auth-hint">
-                    Kali pertama log masuk atau lupa kata laluan?{' '}
-                    <button type="button" className="auth-link" onClick={() => pickMethod(false)}>
-                      Guna kod e-mel
-                    </button>
-                    , kemudian tetapkan kata laluan di Tetapan.
+                    Lupa kata laluan? Hubungi admin AQR untuk penetapan semula kata laluan.
                   </p>
                 )}
                 <label className="check-label">
@@ -495,41 +545,13 @@ function Root() {
                   Kekalkan log masuk pada peranti ini
                 </label>
                 <button className="primary" disabled={busy}>
-                  {register
-                    ? 'Daftar sebagai tutor'
-                    : usePassword
-                      ? 'Log masuk'
-                      : 'Hantar kod log masuk'}
+                  {busy
+                    ? 'Memproses…'
+                    : authTab === 'register'
+                      ? 'Daftar akaun baharu'
+                      : 'Log masuk'}
                 </button>
               </form>
-              {sent && (
-                <form onSubmit={verify} className="auth-code">
-                  <label>
-                    Kod daripada e-mel
-                    <input
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      placeholder="123456"
-                      value={token}
-                      onChange={(e) => setToken(e.target.value)}
-                      required
-                    />
-                  </label>
-                  <button disabled={busy}>Sahkan kod</button>
-                </form>
-              )}
-              <button
-                type="button"
-                className="auth-switch"
-                onClick={() => {
-                  // Pendaftaran sentiasa melalui kod e-mel; kembali ke log masuk memulihkan pilihan tersimpan.
-                  setUsePassword(register ? prefersPassword() : false);
-                  setRegister(!register);
-                  setSent(false);
-                }}
-              >
-                {register ? '← Kembali ke log masuk' : 'Tutor baharu? Daftar akaun di sini'}
-              </button>
             </>
           )}
           {message && <p role="status">{message}</p>}

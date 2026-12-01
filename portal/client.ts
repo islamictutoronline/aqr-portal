@@ -248,7 +248,7 @@ export async function staticTransport(input: string, init?: RequestInit) {
       }
     }
     if (path === '/api/password') {
-      // Pemilik/admin dan tutor boleh menetapkan kata laluan sendiri selepas log masuk pertama dengan kod e-mel.
+      // Pemilik/admin dan tutor boleh menetapkan atau menukar kata laluan sendiri.
       if (!['owner', 'admin', 'tutor'].includes(ctx.role))
         throw new Error('Akses tidak dibenarkan');
       const { password } = JSON.parse(String(init?.body || '{}')) as { password?: string };
