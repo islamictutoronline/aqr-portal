@@ -1706,9 +1706,18 @@ test('extra-session confirmation checkbox and statement stay strictly inside the
   await page.getByRole('button', { name: 'Tidak hadir', exact: true }).click();
   const label = page.locator('.extra-confirm');
   await expect(label).toBeVisible();
-  const box = (await label.boundingBox())!;
-  const input = (await label.locator('input[type="checkbox"]').boundingBox())!;
-  const text = (await label.locator('span').boundingBox())!;
+  // Ukur ketiga-tiga kotak dalam satu frame (elak perbezaan semasa smooth-scroll #session-editor).
+  const { box, input, text } = await label.evaluate((el) => {
+    const r = (n: Element) => {
+      const b = n.getBoundingClientRect();
+      return { x: b.x, y: b.y, width: b.width, height: b.height };
+    };
+    return {
+      box: r(el),
+      input: r(el.querySelector('input[type="checkbox"]')!),
+      text: r(el.querySelector('span')!),
+    };
+  });
   // Kotak tick bersaiz normal (bukan 100% lebar) dan tick serta teks berada sepenuhnya dalam kotak.
   expect(input.width).toBeLessThanOrEqual(26);
   expect(input.height).toBeLessThanOrEqual(26);
