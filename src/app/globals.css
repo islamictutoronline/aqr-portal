@@ -558,6 +558,27 @@ strong {
   font-size: 13px;
   margin-top: 4px;
 }
+button.attention {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  align-items: flex-start;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid #f0f1ef;
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+}
+button.attention:hover {
+  background: #edf7f0;
+}
+button.attention .attention-go {
+  margin-left: auto;
+  align-self: center;
+  color: var(--teal);
+  flex-shrink: 0;
+}
 .bar-chart > div {
   display: flex;
   align-items: center;
@@ -865,6 +886,12 @@ dd {
   height: fit-content;
   position: sticky;
   top: 20px;
+}
+.preview-comment > h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--navy);
+  margin: 0 0 12px;
 }
 .preview-comment > svg {
   color: #81906e;
@@ -1482,6 +1509,9 @@ body {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
+}
+.content > .subtabs {
+  margin: 0 0 18px;
 }
 .subtabs button {
   min-height: 38px;

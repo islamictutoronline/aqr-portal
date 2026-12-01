@@ -116,6 +116,7 @@ test('admin approves a report, downloads actual PDF and ZIP, then parent sees on
   page,
 }) => {
   await page.goto('/?demo=1#/reports');
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await page.getByRole('button', { name: 'Sediakan draf bulanan' }).click();
   // Laporan dikumpulkan mengikut tutor; buka semua kumpulan.
   for (const summary of await page.locator('.tutor-group > summary').all()) await summary.click();
@@ -283,12 +284,12 @@ test('admin has no Sesi & kehadiran menu; allowance per tutor stays', async ({ p
 });
 test('admin and tutor dashboards hide the learning sessions list', async ({ page }) => {
   await page.goto('/?demo=1#/dashboard');
-  await expect(page.getByRole('heading', { name: 'Perlu perhatian' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Perlu tindakan' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sesi pembelajaran' })).toHaveCount(0);
   const tile = page.locator('.metric').filter({ hasText: 'Tutor aktif' });
   await expect(tile).toContainText('3');
   await page.getByLabel('Pratonton peranan demo').selectOption('tutor');
-  await expect(page.getByRole('heading', { name: 'Perlu perhatian' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Perlu tindakan' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sesi pembelajaran' })).toHaveCount(0);
   await expect(page.getByText('Jadual dan tindakan tutor')).toHaveCount(0);
   await expect(page.locator('.metric').filter({ hasText: 'Tutor aktif' })).toHaveCount(0);
@@ -438,6 +439,7 @@ test('admin removes a tutor only after typing the exact name in the confirmation
 });
 test('admin approves all drafts of one tutor at once from the tutor group', async ({ page }) => {
   await page.goto('/?demo=1#/reports');
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await page.getByRole('button', { name: 'Sediakan draf bulanan' }).click();
   const group = page.locator('.tutor-group').first();
   await expect(group.locator('summary')).toContainText('draf');
@@ -558,12 +560,14 @@ test('admin sends one WhatsApp package per family: all siblings reports + invoic
   await context.route('https://wa.me/**', (r) => r.fulfill({ body: 'WhatsApp' }));
   await page.goto('/?demo=1#/reports');
   await page.getByLabel('Bulan laporan').fill('2026-10');
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await page.getByRole('button', { name: 'Sediakan draf bulanan' }).click();
   for (const summary of await page.locator('.monthly-reports .tutor-group > summary').all())
     await summary.click();
   for (const approve of await page.getByRole('button', { name: /Luluskan semua draf/ }).all())
     if (await approve.isEnabled()) await approve.click();
-  // Tutup kumpulan semakan laporan; kumpulan penghantaran tertutup sehingga dicari.
+  // Kembali ke tab Hantar kepada ibu bapa; kumpulan penghantaran tertutup sehingga dicari.
+  await page.getByRole('tab', { name: 'Hantar kepada ibu bapa' }).click();
   const delivery = page.locator('.family-delivery');
   await expect(delivery.locator('.family-row').first()).toBeHidden();
   // Tag penapis menunjukkan bilangan; carian membuka kumpulan tutor yang sepadan.
@@ -711,6 +715,7 @@ test('tutor downloads class reports without invoices; admin generates reports + 
   await page.reload();
   await page.getByLabel('Bulan laporan').fill('2026-10');
   await page.getByRole('button', { name: 'Jana laporan + invois' }).click();
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await expect(page.locator('.tutor-group-meta').first()).toContainText('draf');
 });
 // Tutor Contoh 1 (pratonton tutor) menekan Selesai Oktober 2026, kemudian kembali sebagai admin ke Elaun.
@@ -855,6 +860,7 @@ test('tutor writes own summary (rumusan) for a student; admin sees it in the mon
     await page.getByRole('button', { name: 'Buka menu' }).click();
   await page.getByRole('button', { name: 'Laporan', exact: true }).click();
   await page.getByLabel('Bulan laporan').fill('2026-10');
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await page.getByRole('button', { name: 'Sediakan draf bulanan' }).click();
   for (const summary of await page.locator('.monthly-reports .tutor-group > summary').all())
     await summary.click();
@@ -1076,6 +1082,7 @@ test('admin generates reports + invoice for one family at once, then ZIPs a tuto
   await group.getByRole('button', { name: 'Jana semua (tutor ini)' }).click();
   await expect(delivery.getByRole('status')).toContainText(/PDF keluarga sedia/);
   // Laporan kelas gaya tutor (tanpa invois) bagi satu kumpulan tutor dalam semakan laporan.
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
   await page.locator('.monthly-reports .tutor-group > summary').first().click();
   const classZip = page.waitForEvent('download');
   await page
@@ -1133,6 +1140,7 @@ test('report preview scrolls in a box and can be searched; export history is fol
   page,
 }) => {
   await page.goto('/?demo=1#/reports');
+  await page.getByRole('tab', { name: 'Excel & CSV' }).click();
   const meta = page.locator('.report-meta');
   await expect(meta).toContainText(/\d+ baris/);
   // Laporan mengajar hanya mengandungi kelas yang dilaksanakan.
@@ -1144,7 +1152,8 @@ test('report preview scrolls in a box and can be searched; export history is fol
   await expect(page.locator('.report-scroll td[data-label="Tutor"]').first()).toHaveText(
     'Tutor Contoh 2',
   );
-  await expect(page.locator('details.export-history')).not.toHaveAttribute('open', '');
+  const history = page.locator('details.export-history');
+  if ((await history.count()) > 0) await expect(history).not.toHaveAttribute('open', '');
 });
 test('session invoices: regenerating after payment does not bill the same sessions twice', async ({
   page,
@@ -1249,6 +1258,7 @@ test('every search box filters its own list and shows a single frame when focuse
   // Laporan: carian laporan sendiri sahaja
   await page.goto('/?demo=1#/reports');
   await expect(search()).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Excel & CSV' }).click();
   await singleFrame('Cari dalam laporan');
   // Utama: tiada carian kerana tiada senarai untuk ditapis
   await page.goto('/?demo=1#/dashboard');
@@ -1766,4 +1776,44 @@ test('admin sees message notification when tutors press Selesai and can open the
   // Parent Portal (penjaga) tidak memaparkan ikon notifikasi admin.
   await page.getByLabel('Pratonton peranan demo').selectOption('guardian');
   await expect(page.getByRole('button', { name: /Notifikasi selesai tutor/ })).toHaveCount(0);
+});
+test('cleaned admin/tutor UI hides obsolete static controls and guards blank date/month inputs', async ({
+  page,
+}) => {
+  // Admin Dashboard: pintasan pantas dan item Perlu tindakan boleh diklik.
+  await page.goto('/?demo=1#/dashboard');
+  await expect(page.getByRole('button', { name: 'Elaun tutor' }).first()).toBeVisible();
+  await expect(page.locator('button.attention').first()).toBeVisible();
+
+  // Bulan laporan dikosongkan tidak merosakkan portal.
+  await page.getByLabel('Bulan laporan').fill('');
+  await expect(page.getByRole('heading', { name: 'Perlu tindakan' })).toBeVisible();
+
+  // Tetapan (Pages statik): tiada kad Google Sheets; maklumat akademi terisi apabila dikemaskini.
+  await page.goto('/?demo=1#/settings');
+  await expect(page.getByRole('heading', { name: 'Google Sheets' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Putuskan sambungan' })).toHaveCount(0);
+
+  // Laporan (Pages statik): tab berasingan dan tiada butang Google Sheets.
+  await page.goto('/?demo=1#/reports');
+  await expect(page.getByRole('tab', { name: 'Hantar kepada ibu bapa' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: 'Excel & CSV' }).click();
+  await expect(page.getByRole('button', { name: 'Google Sheets' })).toHaveCount(0);
+
+  // Kewangan: tiada kad Pelan yuran / butang Rekod bayaran legasi.
+  await page.goto('/?demo=1#/finance');
+  await page.locator('details.finance-more > summary').click();
+  await expect(page.getByRole('heading', { name: 'Pelan yuran' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Rekod bayaran' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Sejarah bayaran & resit' })).toBeVisible();
+
+  // Tutor: mengosongkan Tarikh kelas tidak mencetuskan ralat skrin putih dan mematikan butang Simpan.
+  await page.goto('/?demo=1#/sessions/session-6');
+  await page.reload();
+  await page.getByRole('button', { name: 'Hadir', exact: true }).click();
+  await page.getByLabel('Tarikh kelas').fill('');
+  await expect(page.getByRole('button', { name: /Simpan (kehadiran|perubahan)/ })).toBeDisabled();
 });

@@ -167,7 +167,7 @@ export const rateReference = [
   ['TAHSIN_AQ', 'Tahsin al-Quran', 30, 900],
   ['PRA_TAHFIZ', 'Pra Tahfiz', 30, 900],
   ['FARDHU_AIN_KAFA', 'Fardhu Ain KAFA', 30, 1000],
-  ['FARDHU_AIN_DEWASA', 'Fardhu Ain Dewasa', 30, 1300],
+  ['FARDHU_AIN_DEWASA', 'Fardhu Ain Dewasa', 30, 1800],
   ['BAHASA_ARAB', 'Bahasa Arab', 30, 1300],
   ['TAJWID_TP', 'Tajwid Teori & Praktikal', 30, 1000],
   // Program baharu (11 Okt 2026): elaun = yuran sesi − RM2.

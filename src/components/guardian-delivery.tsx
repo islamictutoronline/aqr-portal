@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  Sparkles,
 } from 'lucide-react';
 import { Dataset, fileName, formatMoney, monthLabel } from '@/lib/core';
 import { apiFetch, downloadBlob } from '@/lib/transport';
@@ -289,10 +288,10 @@ export function GuardianDelivery({
             <button
               className="primary"
               disabled={!!busy || saving}
-              title="Luluskan laporan semua anak (walaupun kehadiran belum lengkap), jana invois dan sediakan PDF"
+              title="Luluskan laporan semua anak, jana invois dan sediakan PDF"
               onClick={() => void generate(gid, [f])}
             >
-              <Sparkles size={15} />
+              <FileText size={15} />
               {busy === gid ? 'Menjana…' : 'Jana & sediakan PDF'}
             </button>
           )}
@@ -346,11 +345,9 @@ export function GuardianDelivery({
     <section className="card family-delivery">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">HANTAR KEPADA PENJAGA</p>
-          <h2>Laporan + invois sekeluarga</h2>
+          <h2>Laporan & invois sekeluarga</h2>
           <p>
-            {monthLabel(month)} · satu PDF setiap keluarga (laporan semua anak + invois).
-            Adik-beradik digabung.
+            {monthLabel(month)} · satu PDF gabungan setiap keluarga untuk dihantar melalui WhatsApp.
           </p>
         </div>
         {onGenerate && (
@@ -360,18 +357,6 @@ export function GuardianDelivery({
           </button>
         )}
       </div>
-      <ol className="delivery-steps">
-        <li>
-          <strong>Jana laporan + invois</strong> — draf laporan setiap murid dan invois ikut sesi
-          yang dijalankan.
-        </li>
-        <li>
-          <strong>Semak & luluskan laporan</strong> di bahagian atas (ikut tutor).
-        </li>
-        <li>
-          <strong>Hantar</strong> — buka tutor, kemudian sediakan PDF dan hantar kepada penjaga.
-        </li>
-      </ol>
       <div className="delivery-tools">
         <label className="delivery-search">
           <Search size={16} aria-hidden="true" />
@@ -437,7 +422,7 @@ export function GuardianDelivery({
                     disabled={!!busy || saving}
                     onClick={() => void generate(`group-${g.id}`, familiesOf(g.id))}
                   >
-                    <Sparkles size={15} />
+                    <RefreshCw size={15} />
                     {busy === `group-${g.id}` ? 'Menjana…' : 'Jana semua (tutor ini)'}
                   </button>
                 )}

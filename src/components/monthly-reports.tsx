@@ -258,12 +258,11 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     <section className="card monthly-reports">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">LAPORAN BULANAN</p>
-          <h2>{admin ? 'Semakan & penghantaran laporan' : 'Laporan pembelajaran anak'}</h2>
+          <h2>{admin ? 'Semakan & kelulusan laporan' : 'Laporan pembelajaran anak'}</h2>
           <p>
-            {month} ·{' '}
+            {monthLabel(month)} ·{' '}
             {admin
-              ? 'Semak dahulu, luluskan, kemudian kongsi PDF.'
+              ? 'Semak draf, luluskan dan muat turun PDF.'
               : 'PDF tersedia selepas semakan admin. Portal ini baca sahaja.'}
           </p>
         </div>

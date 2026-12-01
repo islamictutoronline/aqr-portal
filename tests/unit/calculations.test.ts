@@ -7,6 +7,7 @@ import {
   eligibleAllowance,
   integerSen,
   invoiceBalance,
+  feeReference,
   rateReference,
   monthBounds,
   generateComment,
@@ -27,10 +28,15 @@ describe('Integer-sen finance and immutable rate eligibility', () => {
     ['IQRA', 20, 700],
     ['IQRA', 30, 900],
     ['FARDHU_AIN_KAFA', 30, 1000],
+    ['FARDHU_AIN_DEWASA', 30, 1800],
     ['BAHASA_ARAB', 30, 1300],
   ])('looks up %s %i minutes', (code, minutes, sen) =>
     expect(findRate(rates, code, minutes, '2026-09-10').amount_sen).toBe(sen),
   );
+  it('sets Fardhu Ain Dewasa fee to RM20 and allowance to RM18', () => {
+    expect(feeReference.find((r) => r[0] === 'FARDHU_AIN_DEWASA' && r[1] === 30)?.[2]).toBe(2000);
+    expect(rateReference.find((r) => r[0] === 'FARDHU_AIN_DEWASA' && r[2] === 30)?.[3]).toBe(1800);
+  });
   it('rejects missing and overlapping rates', () => {
     expect(() => findRate(rates, 'PRA_TAHFIZ', 20, '2026-09-10')).toThrow();
     expect(() => findRate([...rates, rates[0]], 'IQRA', 20, '2026-09-10')).toThrow('bertindih');

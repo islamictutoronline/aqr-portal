@@ -1,4 +1,4 @@
-import { useEffect, useState, FormEvent } from 'react';
+import { Component, type ReactNode, useEffect, useState, FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/components/app';
 import { Dataset } from '../src/lib/core';
@@ -31,6 +31,31 @@ function prefersPassword() {
     return true;
   }
 }
+// Sempadan ralat: elak skrin putih kosong jika berlaku ralat luar jangka pada pelayar.
+class PortalErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Ralat paparan tidak dijangka.' };
+  }
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    return (
+      <main className="auth-shell">
+        <div className="auth-loading auth-retry" role="alert">
+          <h2>Paparan menghadapi gangguan</h2>
+          <p>Tiada data yang hilang. Tekan butang di bawah untuk memuatkan semula portal.</p>
+          {this.state.message && <p className="auth-slow">{this.state.message}</p>}
+          <button className="primary" onClick={() => location.reload()}>
+            Muat semula portal
+          </button>
+        </div>
+      </main>
+    );
+  }
+}
 function Root() {
   const [loaded, setLoaded] = useState<Loaded | null>(null),
     [loading, setLoading] = useState(true),
@@ -50,7 +75,7 @@ function Root() {
     [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!loading) return;
-    const t = setTimeout(() => setSlow(true), 15000);
+    const t = setTimeout(() => setSlow(true), 8000);
     return () => {
       clearTimeout(t);
       setSlow(false);
@@ -460,4 +485,8 @@ function Root() {
     </main>
   );
 }
-createRoot(document.getElementById('root')!).render(<Root />);
+createRoot(document.getElementById('root')!).render(
+  <PortalErrorBoundary>
+    <Root />
+  </PortalErrorBoundary>,
+);

@@ -40,13 +40,11 @@ export function TutorClassReports({
     <section className="card tutor-class-reports">
       <div className="card-heading">
         <div>
-          <p className="eyebrow">LAPORAN KELAS</p>
           <h2>Laporan kelas murid saya</h2>
           <p>
-            {monthLabel(month)} · kehadiran, bacaan dan ulasan setiap kelas yang dijalankan. Tanpa
-            invois.
+            {monthLabel(month)} · kehadiran, bacaan dan ulasan kelas (tanpa invois). Untuk jumlah
+            yuran, ibu bapa boleh rujuk admin AQR.
           </p>
-          <p className="tutor-fee-note">Untuk jumlah yuran, ibu bapa boleh rujuk admin AQR.</p>
         </div>
         <button
           className="primary"

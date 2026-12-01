@@ -669,14 +669,23 @@ export function App({
     return () => window.removeEventListener('keydown', onKey);
   }, [notifOpen]);
   const [search, setSearch] = useState('');
-  const [month, setMonth] = useState(
+  const currentKlMonth = () =>
     demo
       ? '2026-10'
       : new Intl.DateTimeFormat('en-CA', {
           timeZone: 'Asia/Kuala_Lumpur',
           year: 'numeric',
           month: '2-digit',
-        }).format(new Date()),
+        }).format(new Date());
+  const [month, setMonthState] = useState(currentKlMonth);
+  const setMonth = (value: string) =>
+    setMonthState(/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : currentKlMonth());
+  const [reportTab, setReportTab] = useState<'delivery' | 'review' | 'class' | 'export'>(
+    ['owner', 'admin'].includes(initialRole)
+      ? 'delivery'
+      : initialRole === 'tutor'
+        ? 'class'
+        : 'export',
   );
   const [dialog, setDialogState] = useState<Dialog | null>(null);
   // Borang baharu bermula tanpa mesej lama.
@@ -699,6 +708,10 @@ export function App({
       const after = d.after;
       void mutate(d.operation, payload).then((ok) => {
         if (ok) after?.(payload);
+        else {
+          setPendingMove(null);
+          setSessionBlock(null);
+        }
       });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Input tidak sah');
@@ -1798,16 +1811,25 @@ export function App({
         setData(committed);
         setNotice('Demo: perubahan disimpan dalam memori tab sahaja.');
       } else {
+        const parseJson = async (res: Response) => {
+          try {
+            return await res.json();
+          } catch {
+            return null;
+          }
+        };
         const r = await apiFetch('/api/mutate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ operation, payload }),
         });
-        const result = await r.json();
-        if (!r.ok) throw new Error(result.error);
+        const result = (await parseJson(r)) as { error?: string } | null;
+        if (!r.ok) throw new Error(result?.error || 'Permintaan gagal disimpan. Cuba semula.');
         const refresh = await apiFetch('/api/data', { cache: 'no-store' });
-        if (!refresh.ok) throw new Error('Disimpan tetapi muat semula gagal');
-        setData(await refresh.json());
+        const fresh = refresh.ok ? await parseJson(refresh) : null;
+        if (!refresh.ok || !fresh)
+          throw new Error('Disimpan tetapi muat semula gagal. Muat semula halaman.');
+        setData(fresh as Dataset);
         setNotice('Rekod berjaya disimpan dalam pangkalan data.');
       }
       setDialog(null);
@@ -2413,27 +2435,6 @@ export function App({
         ],
       }),
     });
-  const paymentForm = () =>
-    setDialog({
-      title: 'Rekod bayaran untuk semakan',
-      operation: 'payment',
-      fields: [
-        { name: 'guardian', label: 'Penjaga', options: options('guardians') },
-        { name: 'amount', label: 'Amaun MYR' },
-        {
-          name: 'payment_method',
-          label: 'Kaedah',
-          options: [
-            ['bank_transfer', 'Pindahan bank'],
-            ['duitnow_qr', 'DuitNow QR'],
-            ['cash', 'Tunai'],
-            ['other', 'Lain-lain'],
-          ],
-        },
-        { name: 'payment_ref', label: 'Rujukan', optional: true },
-      ],
-      transform: (v) => ({ ...v, amount: integerSen(v.amount), idem: crypto.randomUUID() }),
-    });
   const rateForm = () =>
     setDialog({
       title: 'Versi kadar elaun baharu',
@@ -2453,12 +2454,12 @@ export function App({
     });
   const currentSession = byId('class_sessions').get(selectedSession);
   const report = useMemo(() => {
-    if (section !== 'reports') return null;
+    if (section !== 'reports' || (role !== 'guardian' && reportTab !== 'export')) return null;
     const code = allowedReport(role, reportCode)
       ? reportCode
       : (Object.keys(REPORTS) as ReportCode[]).find((c) => allowedReport(role, c))!;
     return buildReport(visible, code, month, role, name, demo);
-  }, [section, visible, reportCode, month, role, name, demo]);
+  }, [section, reportTab, visible, reportCode, month, role, name, demo]);
   async function exportReport(format: string) {
     if (!report) return;
     if (format === 'xlsx' || format === 'csv') {
@@ -2764,18 +2765,14 @@ export function App({
     </div>
   );
   // Sesi bulan dipilih (perbandingan masa, tanpa memformat tarikh bagi setiap sesi).
-  const { monthlySessions, monthlySessionIds } = useMemo(() => {
+  const monthlySessions = useMemo(() => {
     const range = monthBounds(month);
     const start = Date.parse(range.start);
     const end = Date.parse(range.end);
-    const sessions = (visible.class_sessions || []).filter((s) => {
+    return (visible.class_sessions || []).filter((s) => {
       const t = Date.parse(String(s.starts_at));
       return t >= start && t < end;
     });
-    return {
-      monthlySessions: sessions,
-      monthlySessionIds: new Set<unknown>(sessions.map((s) => s.id)),
-    };
   }, [visible, month]);
   const invoices = all('invoices').filter(
     (i) => i.period === month && !['draft', 'void'].includes(String(i.status)),
@@ -2802,58 +2799,72 @@ export function App({
           ],
           ['Baki yuran', formatMoney(invoiceTotals.outstanding), 'Daripada invois sebenar'],
         ]
-      : [
-          ...(academic
-            ? [
-                [
-                  'Tutor aktif',
-                  all('staff_profiles').filter((t) => t.role === 'tutor' && t.active !== false)
-                    .length,
-                  'Tutor yang boleh log masuk',
-                ],
-              ]
-            : []),
-          [
-            'Murid aktif',
-            all('students').filter((s) => s.status === 'active').length,
-            'Murid berdaftar',
-          ],
-          [
-            'Program aktif',
-            all('enrollments').filter((e) => e.status === 'active').length,
-            'Murid × program',
-          ],
-          [
-            'Sesi dilaksana',
-            monthlySessions.filter((s) => s.status === 'completed').length,
-            'Bulan yang dipilih',
-          ],
-          [
-            'Kehadiran',
-            all('attendance').filter(
-              (a) =>
-                ['present', 'late', 'makeup'].includes(String(a.status)) &&
-                monthlySessionIds.has(a.session_id),
-            ).length,
-            'Rekod hadir bulan ini',
-          ],
-        ];
+      : academic
+        ? [
+            [
+              'Tutor aktif',
+              all('staff_profiles').filter((t) => t.role === 'tutor' && t.active !== false).length,
+              'Tutor berdaftar',
+            ],
+            [
+              'Murid aktif',
+              all('students').filter((s) => s.status === 'active').length,
+              `${all('enrollments').filter((e) => e.status === 'active').length} pendaftaran program`,
+            ],
+            [
+              'Sesi dilaksana',
+              monthlySessions.filter((s) => s.status === 'completed').length,
+              monthLabel(month),
+            ],
+            [
+              'Baki yuran',
+              formatMoney(invoiceTotals.outstanding),
+              `Belum dibayar · ${monthLabel(month)}`,
+            ],
+          ]
+        : [
+            [
+              'Murid aktif',
+              all('students').filter((s) => s.status === 'active').length,
+              'Murid anda',
+            ],
+            [
+              'Program aktif',
+              all('enrollments').filter((e) => e.status === 'active').length,
+              'Kelas aktif',
+            ],
+            [
+              'Sesi dilaksana',
+              monthlySessions.filter((s) => s.status === 'completed').length,
+              monthLabel(month),
+            ],
+            ['Elaun bulan ini', formatMoney(allowanceOf(activeTutor)), monthLabel(month)],
+          ];
   function dashboard() {
+    const pendingApps = all('tutor_applications').filter((a) => a.status === 'pending').length;
+    const tutorClosed = role === 'tutor' ? monthClosure(visible, activeTutor, month) : undefined;
+    const programStats = all('programs')
+      .map((p) => {
+        const classIds = new Set(
+          all('classes')
+            .filter((c) => c.program_id === p.id)
+            .map((c) => c.id),
+        );
+        const count = monthlySessions.filter(
+          (s) => classIds.has(String(s.class_id)) && s.status === 'completed',
+        ).length;
+        return { id: p.id, name: String(p.name), count };
+      })
+      .filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count);
+    const maxProgramCount = Math.max(1, ...programStats.map((x) => x.count));
     return (
       <>
         <div className="welcome">
-          <img
-            className="welcome-watermark"
-            src={assetUrl('brand/aqr-emblem.png')}
-            alt=""
-            aria-hidden="true"
-          />
           <div className="welcome-text">
-            <p className="welcome-kicker">Akademi Al-Quran Ar-Riyadh</p>
             <h1>
               Assalamualaikum,{' '}
               {role === 'guardian' ? 'ibu bapa' : role === 'tutor' ? 'tutor' : 'pentadbir'}
-              <span className="gold">.</span>
             </h1>
             <p className="welcome-date">
               {new Intl.DateTimeFormat('ms-MY', {
@@ -2864,16 +2875,30 @@ export function App({
                 year: 'numeric',
               }).format(new Date())}
             </p>
-            <span className="partner-chip">
-              <img src={assetUrl('brand/ito-logo.png')} alt="" />
-              Bersama Islamic Tutor Online
-            </span>
           </div>
-          <img
-            className="welcome-mark"
-            src={assetUrl('brand/aqr-mark.png')}
-            alt="Logo Akademi Quran Ar-Riyadh"
-          />
+          {role === 'tutor' && (
+            <div className="welcome-actions">
+              <button type="button" onClick={() => go('calendar')}>
+                <Plus size={16} /> Rekod kehadiran
+              </button>
+              <button type="button" className="ghost" onClick={() => go('students')}>
+                Murid saya
+              </button>
+            </div>
+          )}
+          {academic && (
+            <div className="welcome-actions">
+              <button type="button" onClick={() => go('allowance')}>
+                Elaun tutor
+              </button>
+              <button type="button" className="ghost" onClick={() => go('finance')}>
+                Yuran keluarga
+              </button>
+              <button type="button" className="ghost" onClick={() => go('reports')}>
+                Laporan & WhatsApp
+              </button>
+            </div>
+          )}
         </div>
         {role === 'tutor' && !hasPassword && passwordCard(true)}
         <div className="metrics">
@@ -2888,7 +2913,8 @@ export function App({
                     'Anak berdaftar': <Users key="u" />,
                     'Program aktif': <BookOpen key="b" />,
                     'Sesi dilaksana': <CalendarDays key="c" />,
-                    Kehadiran: <ShieldCheck key="s" />,
+                    'Baki yuran': <Wallet key="w" />,
+                    'Elaun bulan ini': <Wallet key="w" />,
                   }[String(label)]
                 }
               </div>
@@ -2897,17 +2923,13 @@ export function App({
             </div>
           ))}
         </div>
-        {/* Pentadbir dan tutor tidak perlu senarai sesi di Utama (tutor ada Sesi & kehadiran); ibu bapa masih melihatnya. */}
         <div className={academic || role === 'tutor' ? 'dashboard-grid single' : 'dashboard-grid'}>
           {!academic && role !== 'tutor' && (
             <Card
               title="Sesi pembelajaran"
-              subtitle="Jadual dan tindakan tutor"
+              subtitle="Rekod kelas bulan ini"
               action={
-                <button
-                  className="text-link"
-                  onClick={() => go(role === 'guardian' ? 'parent' : 'calendar')}
-                >
+                <button className="text-link" onClick={() => go('parent')}>
                   Lihat semua <ArrowUpRight size={16} />
                 </button>
               }
@@ -2927,15 +2949,6 @@ export function App({
                       </p>
                     </div>
                     <Badge value={s.status} />
-                    {role !== 'guardian' && (
-                      <button
-                        className="icon-button"
-                        aria-label="Buka sesi"
-                        onClick={() => go(`sessions/${s.id}`)}
-                      >
-                        <ChevronRight size={18} />
-                      </button>
-                    )}
                   </div>
                 ))}
                 {!monthlySessions.length && <Empty text="Tiada sesi bagi bulan ini." />}
@@ -2943,79 +2956,117 @@ export function App({
             </Card>
           )}
           <Card
-            title="Perlu perhatian"
-            subtitle="Utamakan tindakan hari ini"
+            title="Perlu tindakan"
+            subtitle={monthLabel(month)}
             className={academic ? 'attention-card' : ''}
-            action={
-              <button
-                className="text-link"
-                onClick={() =>
-                  go(role === 'guardian' ? 'parent' : finance ? 'allowance' : 'calendar')
-                }
-              >
-                Buka ruang kerja <ArrowUpRight size={16} aria-hidden="true" />
-              </button>
-            }
           >
             <div className="attention-items">
-              <div className="attention">
-                <Clock />
-                <div>
-                  <strong>
-                    {formatMoney(allowances.reduce((n, r) => n + r.payable_sen, 0))} elaun tutor
-                  </strong>
-                  <p>Dikira automatik daripada sesi yang direkod bulan ini.</p>
-                </div>
-              </div>
-              {finance && (
-                <div className="attention">
-                  <Wallet />
+              {academic ? (
+                <>
+                  <button type="button" className="attention" onClick={() => go('allowance')}>
+                    <Clock />
+                    <div>
+                      <strong>
+                        {unpaidClosures > 0
+                          ? `${unpaidClosures} tutor sudah tekan Selesai & sedia dibayar`
+                          : `${formatMoney(allowances.reduce((n, r) => n + r.payable_sen, 0))} elaun bulan ini`}
+                      </strong>
+                      <p>Semak dan rekod bayaran elaun tutor.</p>
+                    </div>
+                    <ChevronRight size={16} className="attention-go" />
+                  </button>
+                  <button type="button" className="attention" onClick={() => go('finance')}>
+                    <Wallet />
+                    <div>
+                      <strong>
+                        {formatMoney(invoiceTotals.outstanding)} baki yuran belum bayar
+                      </strong>
+                      <p>Rekod bayaran keluarga dan semak sesi dibayar.</p>
+                    </div>
+                    <ChevronRight size={16} className="attention-go" />
+                  </button>
+                  <button
+                    type="button"
+                    className="attention"
+                    onClick={() => go(pendingApps > 0 ? 'tutors' : 'reports')}
+                  >
+                    <FileText />
+                    <div>
+                      <strong>
+                        {pendingApps > 0
+                          ? `${pendingApps} permohonan tutor menunggu kelulusan`
+                          : 'Laporan & invois bulanan'}
+                      </strong>
+                      <p>
+                        {pendingApps > 0
+                          ? 'Semak dan luluskan akses tutor baharu.'
+                          : 'Sediakan PDF keluarga dan hantar melalui WhatsApp.'}
+                      </p>
+                    </div>
+                    <ChevronRight size={16} className="attention-go" />
+                  </button>
+                </>
+              ) : role === 'tutor' ? (
+                <>
+                  <button type="button" className="attention" onClick={() => go('calendar')}>
+                    <Check />
+                    <div>
+                      <strong>
+                        {tutorClosed
+                          ? `Selesai ${monthLabel(month)} telah ditekan`
+                          : `Belum tekan Selesai bagi ${monthLabel(month)}`}
+                      </strong>
+                      <p>
+                        {tutorClosed
+                          ? `Ditekan pada ${dateLabel(String(tutorClosed.closed_at))}.`
+                          : 'Rekod semua kelas bulan ini dan tekan Selesai di akhir bulan.'}
+                      </p>
+                    </div>
+                    <ChevronRight size={16} className="attention-go" />
+                  </button>
+                  <button type="button" className="attention" onClick={() => go('allowance')}>
+                    <Wallet />
+                    <div>
+                      <strong>
+                        {formatMoney(allowanceOf(activeTutor))} anggaran elaun bulan ini
+                      </strong>
+                      <p>Lihat butiran sesi dibayar dan penyata pendapatan.</p>
+                    </div>
+                    <ChevronRight size={16} className="attention-go" />
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="attention" onClick={() => go('parent')}>
+                  <FileText />
                   <div>
-                    <strong>{formatMoney(invoiceTotals.outstanding)} baki belum bayar</strong>
-                    <p>Bayaran belum disahkan tidak dikira.</p>
+                    <strong>Buka rekod anak anda</strong>
+                    <p>Lihat kehadiran, ulasan tutor, laporan bulanan dan yuran.</p>
                   </div>
-                </div>
+                  <ChevronRight size={16} className="attention-go" />
+                </button>
               )}
-              <div className="attention">
-                <FileText />
-                <div>
-                  <strong>
-                    {all('generated_parent_comments').filter((c) => c.status === 'draft').length}{' '}
-                    ulasan draf
-                  </strong>
-                  <p>Hanya ulasan diterbitkan dapat dilihat ibu bapa.</p>
-                </div>
-              </div>
             </div>
           </Card>
         </div>
         <div className="dashboard-grid">
-          <Card title="Aktiviti pembelajaran" subtitle="Sesi dilaksana mengikut program bulan ini">
-            <div className="bar-chart">
-              {all('programs').map((p) => {
-                const classes = all('classes')
-                  .filter((c) => c.program_id === p.id)
-                  .map((c) => c.id);
-                const count = monthlySessions.filter(
-                  (s) => classes.includes(String(s.class_id)) && s.status === 'completed',
-                ).length;
-                return (
+          <Card title="Aktiviti program" subtitle={`Sesi selesai pada ${monthLabel(month)}`}>
+            {programStats.length ? (
+              <div className="bar-chart">
+                {programStats.map((p) => (
                   <div key={p.id}>
-                    <span>{String(p.name)}</span>
+                    <span>{p.name}</span>
                     <div className="bar-track">
-                      <div
-                        style={{
-                          width: `${Math.min(100, (count / Math.max(1, monthlySessions.length)) * 100)}%`,
-                        }}
-                      />
+                      <div style={{ width: `${Math.round((p.count / maxProgramCount) * 100)}%` }} />
                     </div>
-                    <strong>{count}</strong>
+                    <strong>{p.count}</strong>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <Empty text={`Belum ada sesi direkod pada ${monthLabel(month)}.`} />
+            )}
           </Card>
-          <Card title="Rekod terkini" subtitle="Ulasan individu yang telah diterbitkan">
+          <Card title="Ulasan terkini" subtitle="Ulasan kelas yang diterbitkan">
             {all('generated_parent_comments')
               .filter((c) => c.status === 'published')
               .slice(-2)
@@ -3247,40 +3298,6 @@ export function App({
                       Daftar adik-beradik
                     </button>
                   )}
-                  {academic && (
-                    <button
-                      onClick={() =>
-                        setDialog({
-                          title: 'Pautkan penjaga',
-                          operation: 'link',
-                          fields: [
-                            {
-                              name: 'guardian_id',
-                              label: 'Penjaga',
-                              options: options('guardians'),
-                            },
-                            {
-                              name: 'relation',
-                              label: 'Hubungan',
-                              options: [
-                                ['ibu', 'Ibu'],
-                                ['bapa', 'Bapa'],
-                                ['penjaga', 'Penjaga'],
-                              ],
-                            },
-                          ],
-                          transform: (v) => ({
-                            ...v,
-                            student_id: id,
-                            portal_allowed: true,
-                            is_billing_contact: true,
-                          }),
-                        })
-                      }
-                    >
-                      Pautkan penjaga
-                    </button>
-                  )}
                 </div>
               </div>
             );
@@ -3453,32 +3470,87 @@ export function App({
       <>
         <Card
           title="Kurikulum"
-          subtitle="Pencapaian murid mengikut unit"
+          subtitle="Program, unit pembelajaran dan pilihan penilaian"
           action={
             academic && (
-              <button
-                onClick={() =>
-                  setDialog({
-                    title: 'Tambah unit kurikulum',
-                    operation: 'unit',
-                    fields: [
-                      {
-                        name: 'program_id',
-                        label: 'Program',
-                        options: options('programs', 'name'),
-                      },
-                      { name: 'code', label: 'Kod' },
-                      { name: 'name', label: 'Nama unit' },
-                      { name: 'outcome', label: 'Hasil pembelajaran', optional: true },
-                      { name: 'sort_order', label: 'Susunan', type: 'number', value: '0' },
-                    ],
-                    transform: (v) => ({ ...v, sort_order: Number(v.sort_order) }),
-                  })
-                }
-              >
-                <Plus size={16} />
-                Tambah unit
-              </button>
+              <div className="button-row compact">
+                <button
+                  onClick={() =>
+                    setDialog({
+                      title: 'Tambah program',
+                      operation: 'program',
+                      fields: [
+                        {
+                          name: 'subject_id',
+                          label: 'Subjek',
+                          options: options('subjects', 'name'),
+                        },
+                        { name: 'code', label: 'Kod program' },
+                        { name: 'name', label: 'Nama program' },
+                      ],
+                    })
+                  }
+                >
+                  <Plus size={15} />
+                  Program
+                </button>
+                <button
+                  onClick={() =>
+                    setDialog({
+                      title: 'Tambah pilihan tap penilaian',
+                      operation: 'option',
+                      fields: [
+                        {
+                          name: 'subject_id',
+                          label: 'Subjek',
+                          options: options('subjects', 'name'),
+                        },
+                        {
+                          name: 'group_code',
+                          label: 'Kumpulan',
+                          options: [
+                            ['skill', 'Kemahiran'],
+                            ['participation', 'Penglibatan'],
+                            ['focus', 'Fokus latihan'],
+                            ['home_practice', 'Latihan rumah'],
+                          ],
+                        },
+                        { name: 'code', label: 'Kod' },
+                        { name: 'label', label: 'Label paparan' },
+                        { name: 'sort_order', label: 'Susunan', type: 'number', value: '0' },
+                      ],
+                      transform: (v) => ({ ...v, sort_order: Number(v.sort_order) }),
+                    })
+                  }
+                >
+                  <Plus size={15} />
+                  Pilihan tap
+                </button>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    setDialog({
+                      title: 'Tambah unit kurikulum',
+                      operation: 'unit',
+                      fields: [
+                        {
+                          name: 'program_id',
+                          label: 'Program',
+                          options: options('programs', 'name'),
+                        },
+                        { name: 'code', label: 'Kod' },
+                        { name: 'name', label: 'Nama unit' },
+                        { name: 'outcome', label: 'Hasil pembelajaran', optional: true },
+                        { name: 'sort_order', label: 'Susunan', type: 'number', value: '0' },
+                      ],
+                      transform: (v) => ({ ...v, sort_order: Number(v.sort_order) }),
+                    })
+                  }
+                >
+                  <Plus size={15} />
+                  Tambah unit
+                </button>
+              </div>
             )
           }
         >
@@ -3494,10 +3566,6 @@ export function App({
                 String(u.outcome || 'Belum ditetapkan'),
               ])}
           />
-          <p className="footnote">
-            Penguasaan keseluruhan: belum cukup data tanpa bukti penilaian unit. Tiada peratusan
-            anggaran.
-          </p>
         </Card>
       </>
     );
@@ -3987,8 +4055,9 @@ export function App({
     const fees = feeRows(visible, month);
     const unbilled = fees.filter((f) => !f.guardianId);
     const noRate = fees.filter((f) => f.rate_sen === null);
+    const today = klDate(new Date().toISOString());
     const feeRates = all('program_fee_rates').length
-      ? all('program_fee_rates')
+      ? all('program_fee_rates').filter((r) => !r.effective_to || String(r.effective_to) >= today)
       : feeReference.map(([program_code, duration_minutes, amount_sen]) => ({
           id: `${program_code}-${duration_minutes}`,
           program_code,
@@ -4147,31 +4216,42 @@ export function App({
             }
           >
             {(() => {
-              // Murid invois: daripada item invois; jika tiada, anak-anak penjaga invois itu.
+              // Indeks sekali supaya carian invois tidak mengimbas jadual berulang kali.
+              const itemsByInvoice = new Map<unknown, unknown[]>();
+              for (const x of all('invoice_items')) {
+                if (!x.student_id) continue;
+                const list = itemsByInvoice.get(x.invoice_id) || [];
+                list.push(x.student_id);
+                itemsByInvoice.set(x.invoice_id, list);
+              }
+              const kidsByGuardian = new Map<unknown, unknown[]>();
+              for (const l of all('student_guardians')) {
+                const list = kidsByGuardian.get(l.guardian_id) || [];
+                list.push(l.student_id);
+                kidsByGuardian.set(l.guardian_id, list);
+              }
+              const tutorsByClass = new Map<unknown, string[]>();
+              for (const t of all('class_tutors')) {
+                if (t.ends_on) continue;
+                const list = tutorsByClass.get(t.class_id) || [];
+                list.push(lookup('staff_profiles', t.staff_id, 'display_name'));
+                tutorsByClass.set(t.class_id, list);
+              }
+              const tutorsByStudent = new Map<unknown, string[]>();
+              for (const e of all('enrollments')) {
+                if (e.status !== 'active') continue;
+                const ts = tutorsByClass.get(e.class_id);
+                if (!ts?.length) continue;
+                const list = tutorsByStudent.get(e.student_id) || [];
+                list.push(...ts);
+                tutorsByStudent.set(e.student_id, list);
+              }
               const studentsOf = (i: Row) => {
-                const ids = all('invoice_items')
-                  .filter((x) => x.invoice_id === i.id && x.student_id)
-                  .map((x) => x.student_id);
-                return [
-                  ...new Set(
-                    ids.length
-                      ? ids
-                      : all('student_guardians')
-                          .filter((l) => l.guardian_id === i.guardian_id)
-                          .map((l) => l.student_id),
-                  ),
-                ];
+                const ids = itemsByInvoice.get(i.id);
+                return [...new Set(ids?.length ? ids : kidsByGuardian.get(i.guardian_id) || [])];
               };
-              // Tutor semasa murid: pendaftaran aktif + tugasan kelas tanpa tarikh tamat.
               const tutorsOf = (studentIds: unknown[]) => [
-                ...new Set(
-                  all('enrollments')
-                    .filter((e) => studentIds.includes(e.student_id) && e.status === 'active')
-                    .flatMap((e) =>
-                      all('class_tutors').filter((t) => t.class_id === e.class_id && !t.ends_on),
-                    )
-                    .map((t) => lookup('staff_profiles', t.staff_id, 'display_name')),
-                ),
+                ...new Set(studentIds.flatMap((sid) => tutorsByStudent.get(sid) || [])),
               ];
               const q = invoiceQuery.trim().toLowerCase();
               const items = all('invoices')
@@ -4312,8 +4392,8 @@ export function App({
               );
             })()}
           </Card>
-          {/* Muat naik bukti memerlukan fungsi pelayan; binaan statik (Pages) tidak memaparkannya. */}
-          {!isStatic() && (
+          {/* Muat naik bukti memerlukan fungsi pelayan; hanya papar jika ada bayaran menunggu semakan. */}
+          {!isStatic() && all('payments').some((p) => p.status === 'pending_verification') && (
             <Card title="Bukti bayaran (admin)">
               {all('payments')
                 .filter((p) => p.status === 'pending_verification')
@@ -4334,165 +4414,92 @@ export function App({
             </Card>
           )}
           <Card
-            title="Bayaran & pengesahan"
-            subtitle="Bayaran dikira selepas disahkan admin"
-            action={
-              <button onClick={paymentForm}>
-                <Plus size={16} />
-                Rekod bayaran
-              </button>
-            }
+            title="Sejarah bayaran & resit"
+            subtitle="Rekod bayaran yuran yang telah direkodkan"
           >
-            <Table
-              headers={['Tarikh', 'Penjaga', 'Amaun', 'Kaedah', 'Rujukan', 'Status', 'Tindakan']}
-              rows={all('payments')
-                .filter((p) => matches({ ...p, guardian: lookup('guardians', p.guardian_id) }))
-                .map((p) => [
-                  p.paid_on ? dateLabel(String(p.paid_on)) : '—',
-                  lookup('guardians', p.guardian_id),
-                  formatMoney(Number(p.amount_sen)),
-                  paymentMethods.find(([v]) => v === p.method)?.[1] ?? String(p.method),
-                  String(p.reference || 'Tiada rujukan'),
-                  <Badge key="s" value={p.status} />,
-                  p.status === 'pending_verification' ? (
-                    <button
-                      key="v"
-                      onClick={() =>
-                        setDialog({
-                          title: 'Sahkan dan peruntukkan bayaran',
-                          operation: 'verify',
-                          fields: [
-                            {
-                              name: 'inv',
-                              label: 'Invois',
-                              options: all('invoices')
-                                .filter(
-                                  (i) =>
-                                    i.guardian_id === p.guardian_id &&
-                                    !['draft', 'void', 'paid'].includes(String(i.status)),
-                                )
-                                .map((i) => [i.id, String(i.number)]),
-                            },
-                            { name: 'allocation', label: 'Amaun peruntukan MYR' },
-                          ],
-                          transform: (v) => ({
-                            pid: p.id,
-                            inv: v.inv,
-                            allocation: integerSen(v.allocation),
-                          }),
-                        })
-                      }
-                    >
-                      Semak bayaran
-                    </button>
-                  ) : p.status === 'verified' ? (
-                    <button
-                      key="r"
-                      onClick={() =>
-                        setDialog({
-                          title: 'Balikkan bayaran · sejarah kekal',
-                          operation: 'reverse',
-                          fields: [{ name: 'reason', label: 'Sebab pembalikan (min. 5 aksara)' }],
-                          transform: (v) => ({ ...v, pid: p.id }),
-                        })
-                      }
-                    >
-                      Pembalikan
-                    </button>
-                  ) : (
-                    '—'
-                  ),
-                ])}
-            />
-          </Card>
-          <Card
-            title="Pelan yuran"
-            subtitle="Yuran ditetapkan oleh pentadbir"
-            action={
-              <button
-                onClick={() =>
-                  setDialog({
-                    title: 'Pelan yuran baharu',
-                    operation: 'fee_plan',
-                    fields: [
-                      { name: 'name', label: 'Nama pelan' },
-                      {
-                        name: 'basis',
-                        label: 'Asas',
-                        options: [
-                          ['monthly', 'Bulanan'],
-                          ['per_session', 'Setiap sesi'],
-                          ['package', 'Pakej'],
-                        ],
-                      },
-                      { name: 'amount_sen', label: 'Amaun MYR' },
-                      {
-                        name: 'due_day',
-                        label: 'Hari akhir bayaran (1–28)',
-                        type: 'number',
-                        value: '7',
-                      },
-                    ],
-                    transform: (v) => ({
-                      ...v,
-                      amount_sen: integerSen(v.amount_sen),
-                      due_day: Number(v.due_day),
-                    }),
-                  })
-                }
-              >
-                Tambah pelan
-              </button>
-            }
-          >
-            <Table
-              headers={['Pelan', 'Asas', 'Amaun']}
-              rows={all('fee_plans').map((p) => [
-                String(p.name),
-                String(p.basis),
-                formatMoney(Number(p.amount_sen)),
-              ])}
-            />
-          </Card>
-          <Card title="Resit disahkan">
-            <Table
-              headers={['Resit', 'Status', '']}
-              rows={all('receipts').map((r) => [
-                String(r.number),
-                <Badge key="s" value={r.status} />,
-                <a
-                  key="p"
-                  className="text-link"
-                  target="_blank"
-                  rel="noreferrer"
-                  href={`/api/document?type=receipt&id=${r.id}${demo ? '&demo=1' : ''}`}
-                  onClick={(e) => {
-                    if (isStatic()) {
-                      e.preventDefault();
-                      void import('@/lib/student-reports')
-                        .then(async ({ financialPdf }) =>
-                          downloadBlob(
-                            new Blob([await financialPdf(r, 'receipt', demo, receiptExtra(r))], {
-                              type: 'application/pdf',
-                            }),
-                            fileName(
-                              [
-                                'Resit',
-                                r.number ||
-                                  dateLabel(String(r.created_at || new Date().toISOString())),
-                              ],
-                              'pdf',
-                            ),
-                          ),
-                        )
-                        .catch(() => setNotice('Dokumen gagal dijana.'));
-                    }
-                  }}
-                >
-                  Cetak / PDF
-                </a>,
-              ])}
-            />
+            {(() => {
+              const receiptByPayment = new Map(all('receipts').map((r) => [r.payment_id, r]));
+              return (
+                <Table
+                  headers={['Tarikh', 'Penjaga', 'Amaun', 'Kaedah', 'Status', 'Tindakan']}
+                  rows={all('payments')
+                    .filter((p) => matches({ ...p, guardian: lookup('guardians', p.guardian_id) }))
+                    .map((p) => {
+                      const receipt = receiptByPayment.get(p.id);
+                      return [
+                        p.paid_on ? dateLabel(String(p.paid_on)) : '—',
+                        lookup('guardians', p.guardian_id),
+                        formatMoney(Number(p.amount_sen)),
+                        paymentMethods.find(([v]) => v === p.method)?.[1] ?? String(p.method),
+                        <Badge key="s" value={p.status} />,
+                        <div key="act" className="button-row compact">
+                          {receipt && (
+                            <a
+                              className="text-link"
+                              target="_blank"
+                              rel="noreferrer"
+                              href={`/api/document?type=receipt&id=${receipt.id}${demo ? '&demo=1' : ''}`}
+                              onClick={(e) => {
+                                if (isStatic()) {
+                                  e.preventDefault();
+                                  void import('@/lib/student-reports')
+                                    .then(async ({ financialPdf }) =>
+                                      downloadBlob(
+                                        new Blob(
+                                          [
+                                            await financialPdf(
+                                              receipt,
+                                              'receipt',
+                                              demo,
+                                              receiptExtra(receipt),
+                                            ),
+                                          ],
+                                          { type: 'application/pdf' },
+                                        ),
+                                        fileName(
+                                          [
+                                            'Resit',
+                                            receipt.number ||
+                                              dateLabel(
+                                                String(
+                                                  receipt.created_at || new Date().toISOString(),
+                                                ),
+                                              ),
+                                          ],
+                                          'pdf',
+                                        ),
+                                      ),
+                                    )
+                                    .catch(() => setNotice('Dokumen gagal dijana.'));
+                                }
+                              }}
+                            >
+                              Resit PDF
+                            </a>
+                          )}
+                          {p.status === 'verified' && (
+                            <button
+                              className="text-link danger"
+                              onClick={() =>
+                                setDialog({
+                                  title: 'Balikkan bayaran · sejarah kekal',
+                                  operation: 'reverse',
+                                  fields: [
+                                    { name: 'reason', label: 'Sebab pembalikan (min. 5 aksara)' },
+                                  ],
+                                  transform: (v) => ({ ...v, pid: p.id }),
+                                })
+                              }
+                            >
+                              Pembalikan
+                            </button>
+                          )}
+                        </div>,
+                      ];
+                    })}
+                />
+              );
+            })()}
           </Card>
         </details>
       </>
@@ -5044,35 +5051,38 @@ export function App({
             </>
           )}
         </Card>
-        <Card
-          title="Kadar elaun"
-          subtitle="Kadar mengikut program dan tempoh sesi"
-          action={
-            finance && (
-              <button className="primary" onClick={rateForm}>
-                <Plus size={16} />
-                Versi kadar
-              </button>
-            )
-          }
-        >
-          <Table
-            headers={['Program', 'Tempoh', 'Kadar', 'Berkuat kuasa']}
-            rows={all('tutor_allowance_rates')
-              .filter(
-                (r) =>
-                  !r.effective_to || String(r.effective_to) >= klDate(new Date().toISOString()),
+        <details className="more-tools">
+          <summary>Kadar elaun mengikut program</summary>
+          <Card
+            title="Kadar elaun"
+            subtitle="Kadar mengikut program dan tempoh sesi"
+            action={
+              finance && (
+                <button className="primary" onClick={rateForm}>
+                  <Plus size={16} />
+                  Versi kadar
+                </button>
               )
-              .map((r) => [
-                String(
-                  all('programs').find((p) => p.code === r.program_code)?.name || r.program_code,
-                ),
-                `${r.duration_minutes} minit`,
-                formatMoney(Number(r.amount_sen)),
-                `Mulai ${dateLabel(String(r.effective_from))}`,
-              ])}
-          />
-        </Card>
+            }
+          >
+            <Table
+              headers={['Program', 'Tempoh', 'Kadar', 'Berkuat kuasa']}
+              rows={all('tutor_allowance_rates')
+                .filter(
+                  (r) =>
+                    !r.effective_to || String(r.effective_to) >= klDate(new Date().toISOString()),
+                )
+                .map((r) => [
+                  String(
+                    all('programs').find((p) => p.code === r.program_code)?.name || r.program_code,
+                  ),
+                  `${r.duration_minutes} minit`,
+                  formatMoney(Number(r.amount_sen)),
+                  `Mulai ${dateLabel(String(r.effective_from))}`,
+                ])}
+            />
+          </Card>
+        </details>
       </>
     );
   }
@@ -5106,12 +5116,14 @@ export function App({
                 CSV
               </button>
               <button onClick={() => exportReport('pdf')}>Cetak / PDF</button>
-              <button
-                disabled={busy || demo || !['owner', 'admin'].includes(role)}
-                onClick={() => exportReport('sheets')}
-              >
-                Google Sheets
-              </button>
+              {!isStatic() && (
+                <button
+                  disabled={busy || demo || !['owner', 'admin'].includes(role)}
+                  onClick={() => exportReport('sheets')}
+                >
+                  Google Sheets
+                </button>
+              )}
             </div>
           </div>
           {(() => {
@@ -5159,22 +5171,26 @@ export function App({
             );
           })()}
         </Card>
-        <details className="card export-history">
-          <summary>Sejarah eksport ({all('export_jobs').length})</summary>
-          <Table
-            headers={['Laporan', 'Masa', 'Baris', 'Status']}
-            rows={all('export_jobs').map((j) => [
-              String(j.report_type),
-              dateLabel(String(j.created_at)),
-              Number(j.row_count || 0),
-              <Badge key="s" value={j.status} />,
-            ])}
-          />
-        </details>
-        <p className="footnote">
-          PDF melalui dialog cetak pelayar. Google Sheets memerlukan sambungan OAuth dalam Tetapan;
-          demo tidak membuat eksport cloud.
-        </p>
+        {all('export_jobs').length > 0 && (
+          <details className="card export-history">
+            <summary>Sejarah eksport ({all('export_jobs').length})</summary>
+            <Table
+              headers={['Laporan', 'Masa', 'Baris', 'Status']}
+              rows={all('export_jobs').map((j) => [
+                String(j.report_type),
+                dateLabel(String(j.created_at)),
+                Number(j.row_count || 0),
+                <Badge key="s" value={j.status} />,
+              ])}
+            />
+          </details>
+        )}
+        {!isStatic() && (
+          <p className="footnote">
+            PDF melalui dialog cetak pelayar. Google Sheets memerlukan sambungan OAuth dalam
+            Tetapan.
+          </p>
+        )}
       </>
     );
   }
@@ -5220,7 +5236,7 @@ export function App({
         </div>
         <Card
           title={`Pembelajaran ${selected.full_name}`}
-          subtitle={`${comments.length} ulasan diterbitkan · Rekod penilaian belum mencukupi untuk perbandingan.`}
+          subtitle={`${comments.length} ulasan diterbitkan`}
         >
           {comments.map((c) => (
             <article className="progress-comment" key={c.id}>
@@ -5387,30 +5403,26 @@ export function App({
     );
   }
   function settingsScreen() {
+    const org = all('organizations')[0] || {};
     return (
       <>
-        <Card title="Akademi & keselamatan" subtitle="Akademi Al-Quran Ar-Riyadh (AQR)">
+        <Card title="Maklumat akademi" subtitle="Dipaparkan pada invois, resit dan payslip">
           <dl className="settings-list">
             <div>
-              <dt>Mod operasi</dt>
-              <dd>
-                {demo ? 'Demo fiksyen · tiada penyimpanan cloud' : 'Supabase · autentikasi dan RLS'}
-              </dd>
+              <dt>Nama akademi</dt>
+              <dd>{String(org.name || ORGANIZATION)}</dd>
             </div>
             <div>
-              <dt>Zon masa / mata wang</dt>
+              <dt>Telefon / WhatsApp</dt>
+              <dd>{String(org.phone || 'Belum diisi')}</dd>
+            </div>
+            <div>
+              <dt>Alamat</dt>
+              <dd>{String(org.address || 'Belum diisi')}</dd>
+            </div>
+            <div>
+              <dt>Zon masa & mata wang</dt>
               <dd>Asia/Kuala_Lumpur · MYR</dd>
-            </div>
-            <div>
-              <dt>Akses ibu bapa</dt>
-              <dd>OTP e-mel · anak yang dipautkan sahaja</dd>
-            </div>
-            <div>
-              <dt>Privasi</dt>
-              <dd>
-                Tarikh lahir pilihan. NRIC dan maklumat perubatan tidak diperlukan. Arkib
-                mengekalkan sejarah.
-              </dd>
             </div>
           </dl>
           {role === 'owner' && (
@@ -5420,8 +5432,18 @@ export function App({
                   title: 'Maklumat akademi',
                   operation: 'settings',
                   fields: [
-                    { name: 'phone', label: 'Telefon (+60…)', optional: true },
-                    { name: 'address', label: 'Alamat', optional: true },
+                    {
+                      name: 'phone',
+                      label: 'Telefon (+60…)',
+                      optional: true,
+                      value: String(org.phone || ''),
+                    },
+                    {
+                      name: 'address',
+                      label: 'Alamat',
+                      optional: true,
+                      value: String(org.address || ''),
+                    },
                   ],
                   transform: (v) => ({
                     name: ORGANIZATION,
@@ -5436,43 +5458,35 @@ export function App({
           )}
         </Card>
         {role !== 'guardian' && passwordCard()}
-        <Card title="Google Sheets" subtitle="Sambungan Google Sheets">
-          <GoogleStatus demo={demo} />
-          {isStatic() && (
+        {!isStatic() && (
+          <Card title="Google Sheets" subtitle="Sambungan Google Sheets">
+            <GoogleStatus demo={demo} />
             <p>
-              Integrasi OAuth legasi kekal pada binaan server. Eksport XLSX tersedia terus pada
-              Pages.
+              Sambungkan akaun Google untuk mencipta spreadsheet peribadi. Eksport Excel sentiasa
+              tersedia.
             </p>
-          )}
-          <p>
-            Sambungkan akaun Google untuk mencipta spreadsheet peribadi. Eksport Excel sentiasa
-            tersedia.
-          </p>
-          <div className="button-row">
-            <a
-              className={`button ${demo ? 'disabled' : ''}`}
-              href={demo || isStatic() ? undefined : '/api/google/connect'}
-              aria-disabled={demo || isStatic()}
-            >
-              Hubungkan akaun Google
-            </a>
-            <button
-              disabled={demo || busy}
-              onClick={async () => {
-                const r = await apiFetch('/api/google/disconnect', { method: 'POST' });
-                setNotice(
-                  r.ok ? 'Sambungan Google dibatalkan.' : 'Sambungan tidak dapat dibatalkan.',
-                );
-              }}
-            >
-              Putuskan sambungan
-            </button>
-          </div>
-          <p className="footnote">
-            Google Client ID, Secret dan kunci penyulitan perlu dikonfigurasi. Tiada kejayaan sync
-            disimulasikan.
-          </p>
-        </Card>
+            <div className="button-row">
+              <a
+                className={`button ${demo ? 'disabled' : ''}`}
+                href={demo ? undefined : '/api/google/connect'}
+                aria-disabled={demo}
+              >
+                Hubungkan akaun Google
+              </a>
+              <button
+                disabled={demo || busy}
+                onClick={async () => {
+                  const r = await apiFetch('/api/google/disconnect', { method: 'POST' });
+                  setNotice(
+                    r.ok ? 'Sambungan Google dibatalkan.' : 'Sambungan tidak dapat dibatalkan.',
+                  );
+                }}
+              >
+                Putuskan sambungan
+              </button>
+            </div>
+          </Card>
+        )}
         <Card title="Peranti ini">
           <p>Log keluar membatalkan sesi pada peranti ini. Sahkan semula untuk membuka sistem.</p>
           <button
@@ -5561,9 +5575,10 @@ export function App({
   // Paparan pentadbir berpusatkan tutor: senarai tutor, kemudian profil dengan murid dan sesi.
   function tutorsScreen() {
     const { start, end } = monthBounds(month);
+    const [startMs, endMs] = [Date.parse(start), Date.parse(end)];
     const inMonth = (s: Row) => {
-      const t = new Date(String(s.starts_at));
-      return t >= new Date(start) && t < new Date(end);
+      const t = Date.parse(String(s.starts_at));
+      return t >= startMs && t < endMs;
     };
     const classesOf = (tid: unknown) =>
       all('class_tutors')
@@ -5905,7 +5920,6 @@ export function App({
             <X />
           </button>
         </div>
-        <p className="nav-caption">RUANG ANDA</p>
         <nav aria-label="Navigasi utama">
           {groups.map(({ id, label, Icon, members }) => (
             <button
@@ -5985,6 +5999,13 @@ export function App({
                   onChange={(e) => {
                     const nextRole = e.target.value as Role;
                     setRole(nextRole);
+                    setReportTab(
+                      nextRole === 'guardian'
+                        ? 'export'
+                        : nextRole === 'tutor'
+                          ? 'class'
+                          : 'delivery',
+                    );
                     go(nextRole === 'guardian' ? 'parent' : 'dashboard');
                   }}
                 >
@@ -6066,7 +6087,7 @@ export function App({
                   aria-label="Bulan laporan"
                   type="month"
                   value={month}
-                  onChange={(e) => setMonth(e.target.value || '2026-10')}
+                  onChange={(e) => setMonth(e.target.value)}
                 />
               </label>
             </div>
@@ -6108,34 +6129,75 @@ export function App({
           ) : section === 'reports' ? (
             <>
               {academic && (
-                <>
-                  <MonthlyReports
-                    data={visible}
-                    role={role}
-                    month={month}
-                    demo={demo}
-                    onData={setData}
-                  />
-                  <GuardianDelivery
-                    data={visible}
-                    month={month}
-                    demo={demo}
-                    onData={setData}
-                    busy={busy}
-                    onGenerate={() => void mutate('month_package', { billing_period: month })}
-                    onGenerateFamilies={generateFamilies}
-                  />
-                </>
+                <div className="subtabs" role="tablist" aria-label="Bahagian laporan">
+                  {(
+                    [
+                      ['delivery', 'Hantar kepada ibu bapa'],
+                      ['review', 'Semak & lulus laporan'],
+                      ['export', 'Excel & CSV'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      role="tab"
+                      aria-selected={reportTab === id}
+                      className={reportTab === id ? 'active' : ''}
+                      onClick={() => setReportTab(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               )}
               {role === 'tutor' && (
+                <div className="subtabs" role="tablist" aria-label="Bahagian laporan tutor">
+                  {(
+                    [
+                      ['class', 'Laporan kelas murid saya'],
+                      ['export', 'Excel & CSV'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      role="tab"
+                      aria-selected={reportTab === id}
+                      className={reportTab === id ? 'active' : ''}
+                      onClick={() => setReportTab(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {academic && reportTab === 'delivery' && (
+                <GuardianDelivery
+                  data={visible}
+                  month={month}
+                  demo={demo}
+                  onData={setData}
+                  busy={busy}
+                  onGenerate={() => void mutate('month_package', { billing_period: month })}
+                  onGenerateFamilies={generateFamilies}
+                />
+              )}
+              {academic && reportTab === 'review' && (
+                <MonthlyReports
+                  data={visible}
+                  role={role}
+                  month={month}
+                  demo={demo}
+                  onData={setData}
+                />
+              )}
+              {role === 'tutor' && reportTab === 'class' && (
                 <TutorClassReports
                   data={visible}
                   month={month}
                   demo={demo}
                   onRemark={(st) => editRemark(st)}
                 />
-              )}{' '}
-              {reportsScreen()}
+              )}
+              {(role === 'guardian' || reportTab === 'export') && reportsScreen()}
             </>
           ) : section === 'parent' ? (
             parentScreen()
@@ -6438,19 +6500,22 @@ function SessionEditor({
   const savedReading = (sid: unknown): Partial<Reading> =>
     (data.attendance.find((a) => a.session_id === session.id && a.student_id === sid)
       ?.reading as Reading | null) || {};
-  // Bacaan sesi terdahulu murid ini sebagai rujukan untuk menyambung.
-  const previousReading = (sid: unknown) =>
-    data.attendance
-      .filter(
-        (a) =>
-          a.student_id === sid && a.session_id !== session.id && hasReading(a.reading as Reading),
-      )
-      .map((a) => ({
-        reading: a.reading as Reading,
-        at: String(data.class_sessions.find((x) => x.id === a.session_id)?.starts_at || ''),
-      }))
-      .filter((x) => x.at && x.at < startIso)
-      .sort((a, b) => b.at.localeCompare(a.at))[0];
+  // Bacaan sesi terdahulu murid ini sebagai rujukan untuk menyambung (diindeks sekali).
+  const previousReadingByStudent = useMemo(() => {
+    const sessionStart = new Map<unknown, string>(
+      data.class_sessions.map((x) => [x.id, String(x.starts_at || '')]),
+    );
+    const map = new Map<unknown, { reading: Reading; at: string }>();
+    for (const a of data.attendance) {
+      if (a.session_id === session.id || !hasReading(a.reading as Reading)) continue;
+      const at = sessionStart.get(a.session_id) || '';
+      if (!at || at >= startIso) continue;
+      const cur = map.get(a.student_id);
+      if (!cur || at > cur.at) map.set(a.student_id, { reading: a.reading as Reading, at });
+    }
+    return map;
+  }, [data.attendance, data.class_sessions, session.id, startIso]);
+  const previousReading = (sid: unknown) => previousReadingByStudent.get(sid);
   const [studentId, setStudentId] = useState(students[0]?.id || '');
   const [reading, setReading] = useState<Partial<Reading>>(savedReading(students[0]?.id));
   // Muka surat ditaip sebagai teks: "100" atau julat "100-102".
@@ -6578,8 +6643,12 @@ function SessionEditor({
     /* Explicit choices required. */
   }
   // Kuota sebulan: rekod baharu melebihi kuota hanya disimpan selepas disahkan sebagai sesi tambahan.
-  const monthQuota = classQuota(data, session.class_id, classDate.slice(0, 7));
-  const monthUsed = quotaUsed(data, session.class_id, classDate.slice(0, 7), session.id);
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(classDate);
+  const validTime = /^\d{2}:\d{2}$/.test(classTime);
+  const safeDate = validDate ? classDate : initialDate;
+  const safeTime = validTime ? classTime : initialTime;
+  const monthQuota = classQuota(data, session.class_id, safeDate.slice(0, 7));
+  const monthUsed = quotaUsed(data, session.class_id, safeDate.slice(0, 7), session.id);
   const blockSize = 1 + (linked?.length || 0);
   const overQuota =
     !session.extra &&
@@ -6587,6 +6656,7 @@ function SessionEditor({
     !data.attendance.some((a) => a.session_id === session.id && countsTowardQuota(a.status)) &&
     monthUsed + blockSize > monthQuota;
   if (overQuota && !extraOk) valid = false;
+  if (!validDate || !validTime) valid = false;
   // Pilihan berbilang: medan jamak menyimpan semua pilihan; medan tunggal = pilihan pertama.
   const plural = {
     skill: 'skills',
@@ -6659,13 +6729,16 @@ function SessionEditor({
       </div>
     </fieldset>
   );
-  const dateChanged = classDate !== initialDate || classTime !== initialTime;
+  const dateChanged = safeDate !== initialDate || safeTime !== initialTime;
   async function save(publish: boolean) {
     // Kelas direkod lewat atau pada hari lain: tarikh/jam yang diubah disimpan bersama kehadiran.
     // Jika sudah ada kelas pada tarikh/jam itu, kehadiran direkod terus ke kelas tersebut.
+    if (!validDate || !validTime) return;
     let sid = String(session.id);
     if (dateChanged && !locked) {
-      const newStart = new Date(`${classDate}T${classTime}:00+08:00`).toISOString();
+      const parsed = new Date(`${safeDate}T${safeTime}:00+08:00`);
+      if (Number.isNaN(parsed.getTime())) return;
+      const newStart = parsed.toISOString();
       const other = data.class_sessions.find(
         (x) =>
           x.class_id === session.class_id &&
@@ -6705,6 +6778,7 @@ function SessionEditor({
         setTopic(savedTopic(next.id));
         setReading(savedReading(next.id));
         setPageText(formatPages(savedReading(next.id)));
+        setExtraOk(false);
       } else onSaved?.();
     }
   }
@@ -6764,13 +6838,12 @@ function SessionEditor({
           {dateChanged && !locked && (
             <button
               className="secondary"
-              disabled={busy || !classDate || !classTime}
-              onClick={() =>
-                void reschedule(
-                  session,
-                  new Date(`${classDate}T${classTime}:00+08:00`).toISOString(),
-                )
-              }
+              disabled={busy || !validDate || !validTime}
+              onClick={() => {
+                if (!validDate || !validTime) return;
+                const parsed = new Date(`${safeDate}T${safeTime}:00+08:00`);
+                if (!Number.isNaN(parsed.getTime())) void reschedule(session, parsed.toISOString());
+              }}
             >
               Simpan tarikh & jam
             </button>
@@ -6793,6 +6866,7 @@ function SessionEditor({
                 setTopic(savedTopic(s.id));
                 setReading(savedReading(s.id));
                 setPageText(formatPages(savedReading(s.id)));
+                setExtraOk(false);
               }}
             >
               {String(s.full_name)}
@@ -6983,14 +7057,10 @@ function SessionEditor({
                       )}
                     </fieldset>
                   ) : (
-                    group(
-                      '2. Kemahiran dinilai · boleh pilih lebih daripada satu',
-                      'skill',
-                      skillOptions[subjectSlug],
-                    )
+                    group('2. Kemahiran dinilai', 'skill', skillOptions[subjectSlug])
                   )}
                   <fieldset>
-                    <legend>3. Penguasaan · boleh pilih julat (contoh 3 dan 4)</legend>
+                    <legend>3. Penguasaan</legend>
                     <div className="chips mastery">
                       {['Bimbingan', 'Asas', 'Memuaskan', 'Baik', 'Sangat baik'].map((l, i) => (
                         <button
@@ -7021,31 +7091,17 @@ function SessionEditor({
                   </fieldset>
                   {assessment.mastery !== 'not_assessed' && (
                     <>
-                      {group(
-                        '4. Penglibatan · boleh pilih lebih daripada satu',
-                        'participation',
-                        participationOptions,
-                      )}
-                      {group(
-                        '5. Fokus latihan · boleh pilih lebih daripada satu',
-                        'focus',
-                        focusOptions,
-                      )}
-                      {group(
-                        'Latihan rumah (pilihan) · boleh pilih lebih daripada satu',
-                        'practice',
-                        practiceOptions,
-                      )}
+                      {group('4. Penglibatan', 'participation', participationOptions)}
+                      {group('5. Fokus latihan', 'focus', focusOptions)}
+                      {group('Latihan rumah (pilihan)', 'practice', practiceOptions)}
                     </>
                   )}
                 </>
               )}
             </div>
             <aside className="preview-comment">
-              <p className="eyebrow">PRATONTON ULASAN IBU BAPA</p>
-              <BookOpen size={28} />
+              <h3>Pratonton ulasan ibu bapa</h3>
               <p>{preview}</p>
-              <small>Template v1 · berdasarkan pilihan sebenar sahaja</small>
               {monthLocked && (
                 <p className="schedule-note alert">
                   Rekod bulan ini dikunci kerana Selesai sudah ditekan. Minta admin Buka semula
@@ -7141,27 +7197,32 @@ function ReadingRecord({
   month: string;
   onOpen: (sid: string) => void;
 }) {
-  const range = monthBounds(month);
-  const [from, to] = [Date.parse(range.start), Date.parse(range.end)];
-  const entries = data.attendance
-    .filter(
-      (a) =>
-        a.student_id === student &&
-        hasReading(a.reading as Reading) &&
-        ((a.reading as Reading).kind || ((a.reading as Reading).jilid ? 'iqra' : 'quran')) === kind,
-    )
-    .map((a) => {
-      const sess = data.class_sessions.find((x) => x.id === a.session_id);
-      const tutor = (data.staff_profiles || []).find((t) => t.id === sess?.tutor_id);
-      return {
-        sid: String(a.session_id),
-        at: String(sess?.starts_at || ''),
-        reading: a.reading as Reading,
-        tutor: String(tutor?.display_name || tutor?.full_name || '—'),
-      };
-    })
-    .filter((x) => x.at && Date.parse(x.at) >= from && Date.parse(x.at) < to)
-    .sort((a, b) => b.at.localeCompare(a.at));
+  const entries = useMemo(() => {
+    const range = monthBounds(month);
+    const [from, to] = [Date.parse(range.start), Date.parse(range.end)];
+    const sessionById = new Map<unknown, Row>(data.class_sessions.map((x) => [x.id, x]));
+    const staffById = new Map<unknown, Row>((data.staff_profiles || []).map((t) => [t.id, t]));
+    return data.attendance
+      .filter(
+        (a) =>
+          a.student_id === student &&
+          hasReading(a.reading as Reading) &&
+          ((a.reading as Reading).kind || ((a.reading as Reading).jilid ? 'iqra' : 'quran')) ===
+            kind,
+      )
+      .map((a) => {
+        const sess = sessionById.get(a.session_id);
+        const tutor = sess ? staffById.get(sess.tutor_id) : undefined;
+        return {
+          sid: String(a.session_id),
+          at: String(sess?.starts_at || ''),
+          reading: a.reading as Reading,
+          tutor: String(tutor?.display_name || tutor?.full_name || '—'),
+        };
+      })
+      .filter((x) => x.at && Date.parse(x.at) >= from && Date.parse(x.at) < to)
+      .sort((a, b) => b.at.localeCompare(a.at));
+  }, [data.attendance, data.class_sessions, data.staff_profiles, kind, month, student]);
   const items: [string, (r: Reading) => string | number | null | undefined][] =
     kind === 'iqra'
       ? [
