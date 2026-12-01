@@ -547,3 +547,65 @@ describe('ubah tempoh sesi (migrasi 57)', () => {
     ).rejects.toThrow(/Tempoh sesi tidak sah/);
   });
 });
+
+// Migrasi 58: kadar Fardhu Ain Dewasa (RM20 yuran / RM18 elaun) berkuat kuasa mulai 1 Nov 2026.
+describe('kadar Fardhu Ain Dewasa mulai Nov 2026 (migrasi 58)', () => {
+  it('menganjakkan kadar aktif RM18/RM20 ke 2026-11-01 tanpa pertindihan dan idempoten', async () => {
+    await db.exec('reset role');
+    await db.query(
+      `delete from tutor_allowance_rates where organization_id=$1 and program_code='FARDHU_AIN_DEWASA'`,
+      [org],
+    );
+    await db.query(
+      `delete from program_fee_rates where organization_id=$1 and program_code='FARDHU_AIN_DEWASA'`,
+      [org],
+    );
+    // Simulasi keadaan asal sebelum Migrasi 55 (kadar lama RM13 / RM15).
+    await db.query(
+      `insert into tutor_allowance_rates(organization_id,program_code,duration_minutes,amount_sen,effective_from,source,created_by)
+       values($1,'FARDHU_AIN_DEWASA',30,1300,'2026-01-01','Kadar asal',$2)`,
+      [org, owner],
+    );
+    await db.query(
+      `insert into program_fee_rates(organization_id,program_code,duration_minutes,amount_sen,effective_from,source)
+       values($1,'FARDHU_AIN_DEWASA',30,1500,'2026-01-01','Kadar asal')`,
+      [org],
+    );
+    const mig55 = await readFile(
+      'supabase/migrations/202612010055_fardhu_ain_dewasa_rates.sql',
+      'utf8',
+    );
+    const mig58 = await readFile(
+      'supabase/migrations/202612010058_fardhu_ain_dewasa_nov2026.sql',
+      'utf8',
+    );
+    await db.exec(mig55);
+    await db.exec(mig58);
+    // Idempoten: jalankan semula sekali lagi.
+    await db.exec(mig58);
+
+    const allowOct = await db.query<{ amount_sen: string }>(
+      `select amount_sen from tutor_allowance_rates
+       where organization_id=$1 and program_code='FARDHU_AIN_DEWASA' and duration_minutes=30
+         and effective_from<='2026-10-15' and (effective_to is null or effective_to>='2026-10-15')`,
+      [org],
+    );
+    expect(allowOct.rows.map((r) => Number(r.amount_sen))).toEqual([1300]);
+
+    const allowNov = await db.query<{ amount_sen: string }>(
+      `select amount_sen from tutor_allowance_rates
+       where organization_id=$1 and program_code='FARDHU_AIN_DEWASA' and duration_minutes=30
+         and effective_from<='2026-11-15' and (effective_to is null or effective_to>='2026-11-15')`,
+      [org],
+    );
+    expect(allowNov.rows.map((r) => Number(r.amount_sen))).toEqual([1800]);
+
+    const feeNov = await db.query<{ amount_sen: string }>(
+      `select amount_sen from program_fee_rates
+       where organization_id=$1 and program_code='FARDHU_AIN_DEWASA' and duration_minutes=30
+         and effective_from<='2026-11-15' and (effective_to is null or effective_to>='2026-11-15')`,
+      [org],
+    );
+    expect(feeNov.rows.map((r) => Number(r.amount_sen))).toEqual([2000]);
+  });
+});

@@ -2,13 +2,14 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Ubah tempoh sesi (20 / 30 minit) dalam paparan Edit sesi — 1 Disember 2026 (Migrasi 57 perlu dipasang di Supabase)
+## Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (dideploy: commit 59b5f96, Pages run 46660814152, aset index-D1Z23PX0.js; Migrasi 57 & 58 menunggu dijalankan di Supabase)
 
-Permintaan pengguna: tutor kadang-kadang tersalah pilih 20 minit atau 30 minit semasa mendaftar/merekod kelas, jadi mahu tempoh 20/30 minit boleh diubah terus dalam paparan Edit sesi.
+Permintaan pengguna: (1) tutor kadang-kadang tersalah pilih 20/30 minit semasa mendaftar/merekod kelas, jadi mahu tempoh 20/30 minit boleh diubah terus dalam paparan Edit sesi; (2) anjakkan kadar baharu **Fardhu Ain Dewasa** (Yuran RM20 / Elaun RM18) daripada `2026-12-01` kepada **`2026-11-01`** untuk semua tutor dan murid.
 
-- **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`, `setup-all.sql` = 57 migrasi): memperluas `private.move_session` & `public.move_session` dengan parameter pilihan `new_minutes integer default null` (serasi panggilan 3 argumen lama; patuh pencetus kunci bulan `class_sessions_month_lock` kerana memeriksa `ends_at`, serta audit `MOVE`).
+- **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`): memperluas `private.move_session` & `public.move_session` dengan parameter pilihan `new_minutes integer default null` (serasi panggilan 3 argumen lama; patuh pencetus kunci bulan `class_sessions_month_lock` kerana memeriksa `ends_at`, serta audit `MOVE`).
+- **Migrasi 58** (`supabase/migrations/202612010058_fardhu_ain_dewasa_nov2026.sql`, `setup-all.sql` = 58 migrasi): menutup kadar lama `FARDHU_AIN_DEWASA` (30 minit) pada `2026-10-31` dan menganjakkan kadar aktif Yuran **RM20** / Elaun **RM18** kepada `effective_from = '2026-11-01'` (idempoten, tanpa pertindihan tarikh dan mengekalkan rekod Okt 2026).
 - **UI & Mutasi** (`src/lib/mutations.ts`, `src/components/app.tsx`, `src/app/globals.css`): tambah medan **Tempoh sesi (`30 minit` / `20 minit`)** dalam `SessionEditor` (`.session-when`), papar tempoh pada tajuk kecil kad sesi dan jadual `Kelas telah dilaksanakan`, serta sokong simpan terus melalui **Simpan tempoh** / **Simpan tarikh, jam & tempoh** atau sekali gus ketika menekan **Simpan kehadiran / Simpan perubahan** (termasuk blok berturut-turut). Elaun tutor dan yuran ibu bapa dikira semula automatik daripada `ends_at - starts_at`.
-- **Bukti setempat:** `npm run db:sql` (57 migrasi), `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`175/175`)** termasuk ujian PGlite Migrasi 57 dalam `tests/integration/session-fixes.test.ts`, `build:pages`, `test:pages` **118/118** (desktop & mudah alih).
+- **Bukti setempat:** `npm run db:sql` (58 migrasi), `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`176/176`)** termasuk ujian PGlite Migrasi 57 & 58 dalam `tests/integration/session-fixes.test.ts`, `build:pages`, `test:pages` **118/118** (desktop & mudah alih).
 
 ## Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (dideploy: commit 3b80aaa, Pages run 46644313315, aset index-S2EBhKuS.js; tiada migrasi)
 
