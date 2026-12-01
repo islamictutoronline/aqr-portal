@@ -2,7 +2,7 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (dideploy: commit 59b5f96, Pages run 46660814152, aset index-D1Z23PX0.js; Migrasi 57 & 58 menunggu dijalankan di Supabase)
+## Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (dideploy: commit 59b5f96 + b4c129b, Pages run 46660814152, aset index-D1Z23PX0.js; Migrasi 57 & 58 dipasang di Supabase)
 
 Permintaan pengguna: (1) tutor kadang-kadang tersalah pilih 20/30 minit semasa mendaftar/merekod kelas, jadi mahu tempoh 20/30 minit boleh diubah terus dalam paparan Edit sesi; (2) anjakkan kadar baharu **Fardhu Ain Dewasa** (Yuran RM20 / Elaun RM18) daripada `2026-12-01` kepada **`2026-11-01`** untuk semua tutor dan murid.
 
