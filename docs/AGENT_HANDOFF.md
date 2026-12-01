@@ -2,7 +2,15 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (dideploy: commit 59b5f96 + b4c129b, Pages run 46660814152, aset index-D1Z23PX0.js; Migrasi 57 & 58 dipasang di Supabase)
+## Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam terus dalam Elaun saya — 1 Disember 2026 (Migrasi 59 perlu dipasang di Supabase)
+
+Aduan pengguna: selepas tutor menekan **Padam murid** dan mendaftar semula, elaun di Admin (2×) tidak selari dengan elaun di Tutor (1×). Punca sebenar: polisi RLS `academic_read` pada `public.attendance` (`core.sql:340`) dan `load_portal_data` (`Migrasi 56:186`) menapis `attendance` tutor dengan `can_student` / `v_students` (`enrollments.status = 'active'` sahaja) — jadi kehadiran murid yang sudah diarkibkan hilang daripada skrin tutor (`RM0`) tetapi masih dikira pada skrin admin (`RM18`).
+
+- **Migrasi 59** (`supabase/migrations/202612010059_tutor_admin_allowance_tally.sql`, `setup-all.sql` = 59 migrasi): kemas kini polisi RLS `academic_read` pada `public.attendance` dan `private.load_portal_data` supaya tutor sentiasa membaca `attendance` bagi semua sesi yang dia sendiri ajar (`can_session(..., true)` / `session_id = any(v_write_sessions)`), memastikan kiraan **Elaun saya** (tutor) dan **Elaun tutor** (admin) sentiasa 100% selari.
+- **UI** (`src/components/app.tsx`): tambah pautan **Edit** dan **Padam** (`void_session`, untuk sesi belum dikunci) terus pada jadual **Elaun saya** tutor (sama seperti Admin) bersama tanda **`Diarkib`** — apabila tutor atau admin menekan **Padam**, kehadiran & sesi terbatal serentak di kedua-dua belah.
+- **Bukti setempat:** `npm run db:sql` (59 migrasi), `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`177/177`)** termasuk ujian PGlite Migrasi 59 dalam `tests/integration/fast-load.test.ts`, `build:pages`, `test:pages` **118/118**.
+
+## Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (dideploy: commit 59b5f96 + b4c129b + 16bf1c6, Pages run 46666976368; Migrasi 57 & 58 dipasang di Supabase)
 
 Permintaan pengguna: (1) tutor kadang-kadang tersalah pilih 20/30 minit semasa mendaftar/merekod kelas, jadi mahu tempoh 20/30 minit boleh diubah terus dalam paparan Edit sesi; (2) anjakkan kadar baharu **Fardhu Ain Dewasa** (Yuran RM20 / Elaun RM18) daripada `2026-12-01` kepada **`2026-11-01`** untuk semua tutor dan murid.
 

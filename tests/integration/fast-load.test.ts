@@ -268,4 +268,83 @@ describe('migrasi 54: load_portal_data dan extend_schedule', () => {
       .n;
     expect(flexCount).toBe(0);
   });
+
+  it('migrasi 59: elaun tutor dan admin sentiasa selari selepas Padam murid dan Padam kelas', async () => {
+    // Tutor B daftar murid baharu, rekod 1 kelas, kemudian tekan Padam murid (remove_student).
+    await asUser(tutorB);
+    const st = (
+      await db.query<{ id: string }>(
+        'select tutor_enrol_student($1,$2,$3,30,$4,$5,null,$6,$7) id',
+        [
+          org,
+          'Murid Arkib Tally',
+          iqra,
+          JSON.stringify([{ day: 3, time: '20:00' }]),
+          '2027-12-31',
+          'Waris Tally',
+          '0129998888',
+        ],
+      )
+    ).rows[0].id;
+    const cid = (
+      await db.query<{ class_id: string }>('select class_id from enrollments where student_id=$1', [
+        st,
+      ])
+    ).rows[0].class_id;
+    const sid = (
+      await db.query<{ id: string }>('select create_session($1,$2,$3,$4,30,$5) id', [
+        org,
+        cid,
+        tutorB,
+        '2026-11-18T12:00:00Z',
+        'Iqra 1',
+      ])
+    ).rows[0].id;
+    await db.query('select record_assessment($1,$2,$3,$4,$5,true)', [
+      org,
+      sid,
+      st,
+      'present',
+      JSON.stringify({ mastery: 'not_assessed' }),
+    ]);
+    await db.query('select remove_student($1,$2)', [org, st]);
+
+    // Tutor B masih melihat kehadiran sesi yang dia ajar (sama seperti Admin → 100% tally).
+    const tutorData = (
+      await db.query<{ data: { attendance: { session_id: string }[] } }>(
+        'select load_portal_data($1) data',
+        [org],
+      )
+    ).rows[0].data;
+    expect(tutorData.attendance.some((a) => a.session_id === sid)).toBe(true);
+
+    // Apabila Tutor B menekan Padam kelas (void_session), ia hilang serentak di Tutor dan Admin.
+    await db.query('select void_session($1,$2)', [org, sid]);
+    const tutorAfter = (
+      await db.query<{
+        data: {
+          attendance: { session_id: string }[];
+          class_sessions: { id: string; status: string }[];
+        };
+      }>('select load_portal_data($1) data', [org])
+    ).rows[0].data;
+    expect(tutorAfter.attendance.some((a) => a.session_id === sid)).toBe(false);
+    expect(tutorAfter.class_sessions.some((s) => s.id === sid && s.status === 'completed')).toBe(
+      false,
+    );
+
+    await asUser(owner);
+    const adminAfter = (
+      await db.query<{
+        data: {
+          attendance: { session_id: string }[];
+          class_sessions: { id: string; status: string }[];
+        };
+      }>('select load_portal_data($1) data', [org])
+    ).rows[0].data;
+    expect(adminAfter.attendance.some((a) => a.session_id === sid)).toBe(false);
+    expect(adminAfter.class_sessions.some((s) => s.id === sid && s.status === 'completed')).toBe(
+      false,
+    );
+  });
 });

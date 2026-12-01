@@ -5100,7 +5100,7 @@ export function App({
           {role === 'tutor' && tutorPaymentHistory(activeTutor)}
           {role === 'tutor' ? (
             <Table
-              headers={['Tarikh', 'Murid · Program', 'Tempoh', 'Kehadiran', 'Elaun']}
+              headers={['Tarikh', 'Murid · Program', 'Tempoh', 'Kehadiran', 'Elaun', '']}
               rows={allowances.filter(rowMatch).map((r) => [
                 dateLabel(String(r.session.starts_at)),
                 byId('classes').get(r.session.class_id)?.active === false ? (
@@ -5113,6 +5113,27 @@ export function App({
                 `${r.minutes} min`,
                 r.attendance,
                 r.rate_sen === null ? 'Tiada kadar' : formatMoney(r.payable_sen),
+                <div key="a" className="button-row compact">
+                  <button className="text-link" onClick={() => go(`sessions/${r.session.id}`)}>
+                    Edit
+                  </button>
+                  {!['verified', 'approved', 'paid'].includes(String(r.session.review_status)) &&
+                    !sessionLocked(visible, r.session) && (
+                      <button
+                        className="text-link danger"
+                        onClick={() =>
+                          setDialog({
+                            title: `Padam kelas ${dateLabel(String(r.session.starts_at))}`,
+                            operation: 'void_session',
+                            fields: [],
+                            transform: () => ({ sid: r.session.id }),
+                          })
+                        }
+                      >
+                        Padam
+                      </button>
+                    )}
+                </div>,
               ])}
             />
           ) : (

@@ -2,7 +2,13 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (Pages `#46660814152`, Migrasi 57 & 58 dipasang):
+Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam dalam Elaun saya — 1 Disember 2026:
+
+- [x] **Migrasi 59** (`supabase/migrations/202612010059_tutor_admin_allowance_tally.sql`, `setup-all.sql` = 59 migrasi): baiki polisi RLS `academic_read` pada `public.attendance` & `load_portal_data` supaya kehadiran sesi yang diajar tutor kekal kelihatan walaupun murid diarkibkan — elaun tutor & admin sentiasa 100% selari.
+- [x] **UI** (`src/components/app.tsx`): tambah butang **Edit / Padam** terus dalam jadual **Elaun saya** (tutor) di samping **Elaun tutor** (admin) + tanda **`Diarkib`**; padam kelas terus menyegerakkan elaun kedua-dua pihak.
+- [x] Bukti setempat: `npm run db:sql` (59 migrasi), `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`177/177`)**, `build:pages`, `test:pages` **118/118**.
+
+Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 Disember 2026 (Pages `#46666976368`, Migrasi 57 & 58 dipasang):
 
 - [x] **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`): luaskan `move_session(org, sid, new_start, new_minutes default null)` dengan audit & patuh kunci bulan.
 - [x] **Migrasi 58** (`supabase/migrations/202612010058_fardhu_ain_dewasa_nov2026.sql`, `setup-all.sql` = 58 migrasi): anjakkan kadar aktif `FARDHU_AIN_DEWASA` (Yuran RM20 / Elaun RM18) daripada `2026-12-01` ke `2026-11-01` (rekod Okt 2026 kekal RM13).
