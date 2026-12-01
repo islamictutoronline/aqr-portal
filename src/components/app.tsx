@@ -40,6 +40,7 @@ import {
   Layers,
   Pencil,
   MessageCircle,
+  MessageSquare,
   KeyRound,
 } from 'lucide-react';
 import {
@@ -648,6 +649,25 @@ export function App({
     return () => window.removeEventListener('hashchange', changed);
   }, []);
   const [role, setRole] = useState<Role>(initialRole);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [freshNotifIds, setFreshNotifIds] = useState<Set<string>>(() => new Set());
+  const [seenClosures, setSeenClosures] = useState<string[]>(() => {
+    if (demo) return [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('aqr.seenClosures') || '[]');
+      return Array.isArray(saved) ? saved.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [notifOpen]);
   const [search, setSearch] = useState('');
   const [month, setMonth] = useState(
     demo
@@ -835,10 +855,61 @@ export function App({
       setTutorBack(page.startsWith('calendar') ? page : 'calendar');
     setPage(p);
     setDrawer(false);
+    setNotifOpen(false);
     setSearch('');
     setNotice('');
     if (p.startsWith('sessions/')) setSelectedSession(p.split('/')[1]);
     navigatePath(p, demo);
+  };
+  // Notifikasi admin: senarai tutor yang sudah menekan Selesai (terkini di atas).
+  const closureNotifications = useMemo(() => {
+    if (!['owner', 'admin'].includes(role)) return [];
+    const paidKeys = new Set(
+      (visible.tutor_month_payments || [])
+        .filter((p) => p.status === 'paid')
+        .map((p) => `${String(p.staff_id)}\0${String(p.period)}`),
+    );
+    const staffMap = new Map(
+      (visible.staff_profiles || []).map((t) => [t.id, String(t.display_name)]),
+    );
+    return [...(visible.tutor_month_closures || [])]
+      .sort((a, b) => String(b.closed_at ?? '').localeCompare(String(a.closed_at ?? '')))
+      .map((c) => ({
+        id: String(c.id),
+        staffId: String(c.staff_id),
+        tutorName: staffMap.get(String(c.staff_id)) ?? '—',
+        period: String(c.period),
+        sessions: Number(c.sessions || 0),
+        closedAt: String(c.closed_at || ''),
+        paid: paidKeys.has(`${String(c.staff_id)}\0${String(c.period)}`),
+      }));
+  }, [visible, role]);
+  const seenClosureSet = useMemo(() => new Set(seenClosures), [seenClosures]);
+  const unreadClosures = useMemo(
+    () => closureNotifications.filter((n) => !seenClosureSet.has(n.id)),
+    [closureNotifications, seenClosureSet],
+  );
+  const unpaidClosures = useMemo(
+    () => closureNotifications.filter((n) => !n.paid).length,
+    [closureNotifications],
+  );
+  const toggleNotifications = () => {
+    if (!notifOpen) {
+      const currentUnread = unreadClosures.map((n) => n.id);
+      setFreshNotifIds(new Set(currentUnread));
+      if (currentUnread.length) {
+        const merged = [...new Set([...seenClosures, ...currentUnread])];
+        setSeenClosures(merged);
+        if (!demo) {
+          try {
+            localStorage.setItem('aqr.seenClosures', JSON.stringify(merged));
+          } catch {
+            // Abaikan jika storan disekat.
+          }
+        }
+      }
+    }
+    setNotifOpen((v) => !v);
   };
   const navigation = nav.filter(
     ([p]) =>
@@ -5714,6 +5785,91 @@ export function App({
           tabIndex={-1}
         />
       )}
+      {notifOpen && ['owner', 'admin'].includes(role) && (
+        <>
+          <button
+            type="button"
+            className="notif-backdrop"
+            aria-label="Tutup panel notifikasi"
+            onClick={() => setNotifOpen(false)}
+            tabIndex={-1}
+          />
+          <section
+            id="admin-notifications"
+            className="notif-panel"
+            role="dialog"
+            aria-label="Notifikasi selesai tutor"
+          >
+            <div className="notif-head">
+              <div>
+                <h3>Tutor tekan Selesai</h3>
+                <small>
+                  {closureNotifications.length
+                    ? `${closureNotifications.length} rekod · ${unpaidClosures} belum dibayar`
+                    : 'Tiada notifikasi buat masa ini'}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Tutup notifikasi"
+                onClick={() => setNotifOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {closureNotifications.length ? (
+              <>
+                <ul className="notif-list">
+                  {closureNotifications.map((n) => (
+                    <li key={n.id}>
+                      <button
+                        type="button"
+                        className={`notif-item${freshNotifIds.has(n.id) ? ' fresh' : ''}`}
+                        onClick={() => {
+                          setMonth(n.period);
+                          setNotifOpen(false);
+                          go('allowance');
+                        }}
+                      >
+                        <div className="notif-item-top">
+                          <strong>{n.tutorName}</strong>
+                          <span className="notif-item-tags">
+                            {freshNotifIds.has(n.id) && (
+                              <span className="notif-tag new">Baharu</span>
+                            )}
+                            <span className={`notif-tag ${n.paid ? 'paid' : 'unpaid'}`}>
+                              {n.paid ? 'Sudah dibayar' : 'Belum dibayar'}
+                            </span>
+                          </span>
+                        </div>
+                        <span className="notif-item-meta">
+                          {monthLabel(n.period)} · {n.sessions} sesi · Ditekan{' '}
+                          {n.closedAt ? `${dateLabel(n.closedAt)}, ${timeLabel(n.closedAt)}` : '—'}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="notif-foot">
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      go('allowance');
+                    }}
+                  >
+                    Buka Elaun tutor <ChevronRight size={16} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="notif-empty">Belum ada tutor yang menekan Selesai.</p>
+            )}
+          </section>
+        </>
+      )}
       <aside
         ref={sidebarRef}
         id="main-navigation"
@@ -5793,6 +5949,28 @@ export function App({
             <strong>{title}</strong>
           </div>
           <div className="topbar-controls">
+            {['owner', 'admin'].includes(role) && (
+              <button
+                type="button"
+                className={`icon-button notif-button${unreadClosures.length ? ' has-unread' : ''}`}
+                aria-label={
+                  unreadClosures.length
+                    ? `Notifikasi selesai tutor (${unreadClosures.length} baharu)`
+                    : 'Notifikasi selesai tutor'
+                }
+                aria-expanded={notifOpen}
+                aria-controls="admin-notifications"
+                title="Notifikasi tutor tekan Selesai"
+                onClick={toggleNotifications}
+              >
+                <MessageSquare size={19} aria-hidden="true" />
+                {unreadClosures.length > 0 && (
+                  <span className="notif-badge" aria-hidden="true">
+                    {unreadClosures.length > 99 ? '99+' : unreadClosures.length}
+                  </span>
+                )}
+              </button>
+            )}
             {!demo && (
               <span className="workspace-role">
                 <ShieldCheck size={16} aria-hidden="true" />

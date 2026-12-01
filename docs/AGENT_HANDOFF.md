@@ -2,6 +2,15 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Pembetulan kotak sesi tambahan + notifikasi mesej Selesai untuk admin — 1 Disember 2026 (belum push/deploy; tiada migrasi)
+
+Permintaan pengguna: (1) kotak tick dan tulisan pernyataan sesi tambahan (`.extra-confirm`) tidak masuk dalam kotak; (2) notifikasi ikon mesej kepada admin apabila tutor menekan **Selesai** di akhir bulan, dan apabila dibuka memaparkan senarai tutor yang sudah menekan Selesai.
+
+- **Kotak `.extra-confirm`** (`src/app/globals.css`): puncanya peraturan global `input { width: 100%; min-height: 44px; padding: 10px 12px }` menolak teks `<span>` keluar ke kanan kotak. Ditambah reset global `input[type='checkbox']` (`20px × 20px`, `padding: 0`) dan gaya khusus `.extra-confirm` / `.extra-confirm input[type='checkbox']` / `.extra-confirm span` (`flex: 1; min-width: 0; overflow-wrap: break-word`).
+- **Notifikasi admin (ikon mesej)** (`src/components/app.tsx`, `src/app/globals.css`): butang ikon `MessageSquare` (`.notif-button`) pada bar atas khusus untuk `owner`/`admin` (tersembunyi untuk tutor dan Parent Portal) dengan lencana merah bilangan `tutor_month_closures` baharu yang belum dilihat (`localStorage` `aqr.seenClosures`). Apabila dibuka, panel **Tutor tekan Selesai** memaparkan senarai semua rekod Selesai terkini dahulu (nama tutor, bulan, bilangan sesi, tarikh/masa ditekan, pil `Baharu` serta status `Belum dibayar` / `Sudah dibayar`); klik mana-mana baris menukar bulan dan membawa admin terus ke halaman **Elaun tutor**. Tiada migrasi DB diperlukan (`tutor_month_closures` sudah dimuatkan).
+- **Bukti setempat:** `test:pages` **114/114** (ujian baharu: semakan `boundingBox` kotak tick + teks `.extra-confirm` berada sepenuhnya dalam kotak; aliran notifikasi mesej admin termasuk keadaan kosong, tutor tekan Selesai → lencana `1`, buka senarai → ke Elaun tutor, serta tersembunyi untuk tutor/penjaga), tangkapan skrin disemak secara visual, `npm test` 171/171, `typecheck`, `lint`, `format:check`, `build:pages`.
+- **Belum:** commit/push/deploy GitHub Pages.
+
 ## Pemuatan data pantas (1 RPC + indeks DB + cache konteks + indeks memori) — 1 Disember 2026 (dideploy: commit 8c43e43, Pages run 46550270323, aset index-w7OuiiQs.js; migrasi 54 dipasang)
 
 Aduan pengguna: pemuatan data sangat perlahan ("data loading sangat perlahan — semak dan selesaikan masalah").

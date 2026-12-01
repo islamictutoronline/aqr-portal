@@ -71,6 +71,17 @@ select {
   background: white;
   color: var(--ink);
 }
+input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  border-radius: 5px;
+  flex: none;
+  cursor: pointer;
+}
 label {
   display: block;
   font-weight: 500;
@@ -3140,18 +3151,205 @@ label {
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  margin: 0 0 10px;
-  padding: 10px 12px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 12px 0 10px;
+  padding: 12px 14px;
   border: 1px solid #eadbb5;
   border-radius: 10px;
   background: #fbf6ea;
   color: #6f5520;
   font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.extra-confirm input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: #8a6418;
+}
+.extra-confirm span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* Notifikasi mesej pentadbir untuk tutor yang menekan Selesai bulan. */
+.notif-button {
+  position: relative;
+  justify-content: center;
+  border: 1px solid #d4e2d6;
+  background: white;
+  color: var(--ink);
+  border-radius: 12px;
+}
+.notif-button.has-unread {
+  border-color: #b7d7c3;
+  background: #eff7f1;
+  color: #0f5c43;
+}
+.notif-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #c4321f;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 2px 6px #00000024;
+}
+.notif-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  background: #0c1f1720;
+  border-radius: 0;
+}
+.notif-panel {
+  position: fixed;
+  top: 84px;
+  right: 36px;
+  z-index: 61;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100dvh - 108px);
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border: 1px solid #d4e2d6;
+  border-radius: 16px;
+  box-shadow: 0 20px 50px #0d2b1d24;
+  overflow: hidden;
+}
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e6eee7;
+  background: #f6faf6;
+}
+.notif-head h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.notif-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--slate);
+}
+.notif-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+.notif-item {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  justify-content: stretch;
+  padding: 10px 12px;
+  border: 1px solid #e6eee7;
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+}
+.notif-item:hover {
+  background: #f4faf5;
+  border-color: #c2dcc9;
+}
+.notif-item.fresh {
+  background: #f3fbf6;
+  border-color: #b4d9c0;
+}
+.notif-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.notif-item-top strong {
+  font-size: 14px;
+}
+.notif-item-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.notif-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.notif-tag.new {
+  background: #d8f1e3;
+  color: #0b5d3f;
+}
+.notif-tag.unpaid {
+  background: #fbf0d9;
+  color: #875809;
+}
+.notif-tag.paid {
+  background: #e5f3ea;
+  color: #166547;
+}
+.notif-item-meta {
+  font-size: 12px;
+  color: var(--slate);
   line-height: 1.45;
 }
-.extra-confirm input {
-  margin-top: 2px;
-  flex: none;
+.notif-empty {
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--slate);
+}
+.notif-foot {
+  padding: 10px 14px;
+  border-top: 1px solid #e6eee7;
+  background: #fafcfa;
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  .topbar-controls {
+    gap: 10px;
+  }
+  .notif-panel {
+    top: 68px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: calc(100dvh - 88px);
+  }
 }
 .month-close .card-heading .badge {
   gap: 4px;

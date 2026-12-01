@@ -1692,3 +1692,69 @@ test('consecutive sessions beyond the monthly quota must be confirmed as extra',
   await expect(history.locator('.pill', { hasText: 'Tambahan' })).toHaveCount(1);
   await expect(history.locator('.quota-bar').first()).toContainText('4/4 sesi · +1 tambahan');
 });
+test('extra-session confirmation checkbox and statement stay strictly inside the box', async ({
+  page,
+}) => {
+  await page.goto('/?demo=1&role=tutor#/calendar');
+  const pick = page.locator('.student-picker button').filter({ hasText: 'Murid Contoh 01' });
+  await pick.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Tarikh kelas').fill('2026-10-21');
+  await dialog.getByLabel('Jam').fill('20:00');
+  await dialog.getByLabel('Bilangan sesi').selectOption('3');
+  await page.getByRole('button', { name: 'Simpan dalam demo', exact: true }).click();
+  await page.getByRole('button', { name: 'Tidak hadir', exact: true }).click();
+  const label = page.locator('.extra-confirm');
+  await expect(label).toBeVisible();
+  const box = (await label.boundingBox())!;
+  const input = (await label.locator('input[type="checkbox"]').boundingBox())!;
+  const text = (await label.locator('span').boundingBox())!;
+  // Kotak tick bersaiz normal (bukan 100% lebar) dan tick serta teks berada sepenuhnya dalam kotak.
+  expect(input.width).toBeLessThanOrEqual(26);
+  expect(input.height).toBeLessThanOrEqual(26);
+  expect(input.x).toBeGreaterThanOrEqual(box.x);
+  expect(input.x + input.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(input.y).toBeGreaterThanOrEqual(box.y);
+  expect(input.y + input.height).toBeLessThanOrEqual(box.y + box.height);
+  expect(text.x).toBeGreaterThanOrEqual(input.x + input.width);
+  expect(text.x + text.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  expect(text.y).toBeGreaterThanOrEqual(box.y);
+  expect(text.y + text.height).toBeLessThanOrEqual(box.y + box.height + 1);
+});
+test('admin sees message notification when tutors press Selesai and can open the list', async ({
+  page,
+}) => {
+  await page.goto('/?demo=1#/dashboard');
+  // Demo bermula tanpa Selesai: ikon mesej kelihatan tanpa lencana, dan memaparkan keadaan kosong.
+  const bell = page.getByRole('button', { name: /Notifikasi selesai tutor/ });
+  await expect(bell).toBeVisible();
+  await expect(bell.locator('.notif-badge')).toHaveCount(0);
+  await bell.click();
+  const panel = page.getByRole('dialog', { name: 'Notifikasi selesai tutor' });
+  await expect(panel).toContainText('Belum ada tutor yang menekan Selesai.');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+
+  // Tutor tidak melihat ikon notifikasi; apabila Tutor Contoh 1 tekan Selesai, admin dapat lencana 1.
+  await page.getByLabel('Pratonton peranan demo').selectOption('tutor');
+  await expect(page.getByRole('button', { name: /Notifikasi selesai tutor/ })).toHaveCount(0);
+  await page.getByLabel('Pratonton peranan demo').selectOption('owner');
+  await tutorClosesMonth(page);
+  await expect(bell).toBeVisible();
+  await expect(bell.locator('.notif-badge')).toHaveText('1');
+  await bell.click();
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('Tutor Contoh 1');
+  await expect(panel).toContainText('Oktober 2026');
+  await expect(panel.locator('.notif-item').first()).toContainText('Baharu');
+  await expect(panel.locator('.notif-item').first()).toContainText('Belum dibayar');
+  // Selepas dibuka, lencana baharu hilang; klik item membawa admin ke Elaun tutor.
+  await expect(bell.locator('.notif-badge')).toHaveCount(0);
+  await panel.locator('.notif-item').first().click();
+  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/allowance/);
+
+  // Parent Portal (penjaga) tidak memaparkan ikon notifikasi admin.
+  await page.getByLabel('Pratonton peranan demo').selectOption('guardian');
+  await expect(page.getByRole('button', { name: /Notifikasi selesai tutor/ })).toHaveCount(0);
+});
