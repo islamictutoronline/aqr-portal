@@ -6,7 +6,7 @@ Ubah tempoh sesi (20 / 30 minit) & kadar Fardhu Ain Dewasa mulai Nov 2026 — 1 
 
 - [x] **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`): luaskan `move_session(org, sid, new_start, new_minutes default null)` dengan audit & patuh kunci bulan.
 - [x] **Migrasi 58** (`supabase/migrations/202612010058_fardhu_ain_dewasa_nov2026.sql`, `setup-all.sql` = 58 migrasi): anjakkan kadar aktif `FARDHU_AIN_DEWASA` (Yuran RM20 / Elaun RM18) daripada `2026-12-01` ke `2026-11-01` (rekod Okt 2026 kekal RM13).
-- [x] **UI & Mutasi** (`src/lib/mutations.ts`, `src/components/app.tsx`, `src/app/globals.css`): medan **Tempoh sesi** (20/30 minit) dalam `SessionEditor`, paparan minit pada tajuk sesi & jadual `Kelas telah dilaksanakan`, simpan melalui **Simpan tempoh** atau sekali gus dengan **Simpan perubahan**.
+- [x] **UI & Mutasi** (`src/lib/mutations.ts`, `src/components/app.tsx`, `src/app/globals.css`): medan **Tempoh sesi** (20/30 minit) dalam `SessionEditor`, paparan minit pada tajuk sesi & jadual `Kelas telah dilaksanakan`, simpan melalui **Simpan tempoh** atau sekali gus dengan **Simpan perubahan**; tanda **`Diarkib`** + butang **Edit / Padam** terus dalam butiran **Elaun tutor**; notifikasi **Selesai** guna kiraan sesi langsung supaya sentiasa selari.
 - [x] Bukti setempat: `npm run db:sql`, `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`176/176`)**, `build:pages`, `test:pages` **118/118**.
 
 Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (dideploy: commit `3b80aaa`, Pages `#46644313315`):

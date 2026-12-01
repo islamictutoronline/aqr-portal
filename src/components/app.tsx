@@ -1042,6 +1042,7 @@ export function App({
     navigatePath(p, demo);
   };
   // Notifikasi admin: senarai tutor yang sudah menekan Selesai (terkini di atas).
+  // Bilangan sesi dikira terus daripada rekod sesi semasa supaya sentiasa selari dengan Elaun tutor.
   const closureNotifications = useMemo(() => {
     if (!['owner', 'admin'].includes(role)) return [];
     const paidKeys = new Set(
@@ -1052,18 +1053,29 @@ export function App({
     const staffMap = new Map(
       (visible.staff_profiles || []).map((t) => [t.id, String(t.display_name)]),
     );
+    const livePayableCount = new Map<string, number>();
+    for (const s of visible.class_sessions || []) {
+      if (s.status !== 'completed') continue;
+      const marks = rel.attendanceBySession.get(s.id) || [];
+      if (!marks.some((a) => countsTowardQuota(a.status))) continue;
+      const key = `${String(s.tutor_id)}\0${klDay(String(s.starts_at)).slice(0, 7)}`;
+      livePayableCount.set(key, (livePayableCount.get(key) || 0) + 1);
+    }
     return [...(visible.tutor_month_closures || [])]
       .sort((a, b) => String(b.closed_at ?? '').localeCompare(String(a.closed_at ?? '')))
-      .map((c) => ({
-        id: String(c.id),
-        staffId: String(c.staff_id),
-        tutorName: staffMap.get(String(c.staff_id)) ?? '—',
-        period: String(c.period),
-        sessions: Number(c.sessions || 0),
-        closedAt: String(c.closed_at || ''),
-        paid: paidKeys.has(`${String(c.staff_id)}\0${String(c.period)}`),
-      }));
-  }, [visible, role]);
+      .map((c) => {
+        const key = `${String(c.staff_id)}\0${String(c.period)}`;
+        return {
+          id: String(c.id),
+          staffId: String(c.staff_id),
+          tutorName: staffMap.get(String(c.staff_id)) ?? '—',
+          period: String(c.period),
+          sessions: livePayableCount.get(key) ?? Number(c.sessions || 0),
+          closedAt: String(c.closed_at || ''),
+          paid: paidKeys.has(key),
+        };
+      });
+  }, [visible, role, rel.attendanceBySession]);
   const seenClosureSet = useMemo(() => new Set(seenClosures), [seenClosures]);
   const unreadClosures = useMemo(
     () => closureNotifications.filter((n) => !seenClosureSet.has(n.id)),
@@ -5089,15 +5101,19 @@ export function App({
           {role === 'tutor' ? (
             <Table
               headers={['Tarikh', 'Murid · Program', 'Tempoh', 'Kehadiran', 'Elaun']}
-              rows={allowances
-                .filter(rowMatch)
-                .map((r) => [
-                  dateLabel(String(r.session.starts_at)),
-                  r.label,
-                  `${r.minutes} min`,
-                  r.attendance,
-                  r.rate_sen === null ? 'Tiada kadar' : formatMoney(r.payable_sen),
-                ])}
+              rows={allowances.filter(rowMatch).map((r) => [
+                dateLabel(String(r.session.starts_at)),
+                byId('classes').get(r.session.class_id)?.active === false ? (
+                  <span key="l">
+                    {r.label} <span className="pill">Diarkib</span>
+                  </span>
+                ) : (
+                  r.label
+                ),
+                `${r.minutes} min`,
+                r.attendance,
+                r.rate_sen === null ? 'Tiada kadar' : formatMoney(r.payable_sen),
+              ])}
             />
           ) : (
             <>
@@ -5233,15 +5249,47 @@ export function App({
                   </div>
                   {tutorPaymentHistory(allowanceTab)}
                   <Table
-                    headers={['Tarikh', 'Murid · Program', 'Tempoh', 'Kehadiran', 'Elaun']}
+                    headers={['Tarikh', 'Murid · Program', 'Tempoh', 'Kehadiran', 'Elaun', '']}
                     rows={allowances
                       .filter((r) => r.tutorId === allowanceTab && rowMatch(r))
                       .map((r) => [
                         dateLabel(String(r.session.starts_at)),
-                        r.label,
+                        byId('classes').get(r.session.class_id)?.active === false ? (
+                          <span key="l">
+                            {r.label} <span className="pill">Diarkib</span>
+                          </span>
+                        ) : (
+                          r.label
+                        ),
                         `${r.minutes} min`,
                         r.attendance,
                         r.rate_sen === null ? 'Tiada kadar' : formatMoney(r.payable_sen),
+                        <div key="a" className="button-row compact">
+                          <button
+                            className="text-link"
+                            onClick={() => go(`sessions/${r.session.id}`)}
+                          >
+                            Edit
+                          </button>
+                          {!['verified', 'approved', 'paid'].includes(
+                            String(r.session.review_status),
+                          ) &&
+                            !sessionLocked(visible, r.session) && (
+                              <button
+                                className="text-link danger"
+                                onClick={() =>
+                                  setDialog({
+                                    title: `Padam kelas ${dateLabel(String(r.session.starts_at))}`,
+                                    operation: 'void_session',
+                                    fields: [],
+                                    transform: () => ({ sid: r.session.id }),
+                                  })
+                                }
+                              >
+                                Padam
+                              </button>
+                            )}
+                        </div>,
                       ])}
                   />
                 </>
@@ -6555,7 +6603,7 @@ export function App({
               {!dialog.fields.length && (
                 <p>
                   {dialog.operation === 'remove_student'
-                    ? 'Murid dikeluarkan dan sesi akan datang dibatalkan. Rekod kehadiran dan elaun yang lepas dikekalkan.'
+                    ? 'Murid dikeluarkan dan sesi akan datang dibatalkan. Rekod kehadiran dan elaun yang lepas dikekalkan — jika tersilap daftar/rekod, guna Edit/Tukar program atau padam kelas dahulu (jangan padam murid dan daftar semula supaya elaun tidak berganda).'
                     : dialog.operation === 'remove_program'
                       ? 'Program ini sahaja ditamatkan; murid dan program lain kekal. Sesi yang belum direkod dibatalkan; kehadiran dan elaun lepas dikekalkan.'
                       : dialog.operation === 'void_session'
