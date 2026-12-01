@@ -34,28 +34,60 @@ export type Report = {
 // dibayar; Cuti bermaklum tidak dibayar. Sesi tanpa kadar dipaparkan dengan rate_sen null.
 // Kadar khas (migrasi 38). Baris sejarah dengan effective_from terbesar <= tarikh sesi (KL)
 // terpakai; seri dipecahkan oleh created_at terkini. Medan null = guna kadar standard.
-function latestEffective(rows: Row[], day: string) {
-  return rows
-    .filter((r) => String(r.effective_from) <= day)
-    .sort(
-      (a, b) =>
-        String(b.effective_from).localeCompare(String(a.effective_from)) ||
-        String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')),
-    )[0];
+type OverrideIndex = {
+  classLen: number;
+  tutorLen: number;
+  byClass: Map<unknown, Row[]>;
+  byTutor: Map<unknown, Row[]>;
+};
+const overrideCache = new WeakMap<Dataset, OverrideIndex>();
+function getOverrideIndex(data: Dataset): OverrideIndex {
+  const cRows = data.class_rate_overrides ?? [];
+  const tRows = data.tutor_rate_overrides ?? [];
+  const existing = overrideCache.get(data);
+  if (existing && existing.classLen === cRows.length && existing.tutorLen === tRows.length) {
+    return existing;
+  }
+  const byClass = new Map<unknown, Row[]>();
+  for (const r of cRows) {
+    const list = byClass.get(r.class_id);
+    if (list) list.push(r);
+    else byClass.set(r.class_id, [r]);
+  }
+  const byTutor = new Map<unknown, Row[]>();
+  for (const r of tRows) {
+    const list = byTutor.get(r.staff_id);
+    if (list) list.push(r);
+    else byTutor.set(r.staff_id, [r]);
+  }
+  const next: OverrideIndex = { classLen: cRows.length, tutorLen: tRows.length, byClass, byTutor };
+  overrideCache.set(data, next);
+  return next;
+}
+function latestEffective(rows: Row[] | undefined, day: string) {
+  if (!rows?.length) return undefined;
+  let best: Row | undefined;
+  for (const r of rows) {
+    const eff = String(r.effective_from);
+    if (eff > day) continue;
+    if (
+      !best ||
+      eff > String(best.effective_from) ||
+      (eff === String(best.effective_from) &&
+        String(r.created_at ?? '') > String(best.created_at ?? ''))
+    ) {
+      best = r;
+    }
+  }
+  return best;
 }
 export function classRateOverride(data: Dataset, classId: unknown, day: string) {
-  const row = latestEffective(
-    (data.class_rate_overrides ?? []).filter((r) => r.class_id === classId),
-    day,
-  );
+  const row = latestEffective(getOverrideIndex(data).byClass.get(classId), day);
   const sen = (v: unknown) => (v == null || v === '' ? null : Number(v));
   return { fee_sen: sen(row?.fee_sen), allowance_sen: sen(row?.allowance_sen) };
 }
 export function tutorRateAdjustment(data: Dataset, staffId: unknown, day: string) {
-  const row = latestEffective(
-    (data.tutor_rate_overrides ?? []).filter((r) => r.staff_id === staffId),
-    day,
-  );
+  const row = latestEffective(getOverrideIndex(data).byTutor.get(staffId), day);
   return row ? Number(row.adjustment_sen) || 0 : 0;
 }
 // Elaun sesi: kadar kelas khas jika ada; jika tidak, kadar standard + pelarasan tutor (minimum 0).

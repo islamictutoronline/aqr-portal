@@ -819,16 +819,14 @@ export function App({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ operation: 'extend_schedule', payload: {} }),
           });
-          const result = await r.json();
           if (!r.ok || !alive) return;
           try {
             localStorage.setItem(todayKey, '1');
           } catch {
             // Abaikan jika storan pelayar disekat.
           }
-          if (!Number(result.id)) return;
-          const refresh = await apiFetch('/api/data', { cache: 'no-store' });
-          if (refresh.ok && alive) setData(await refresh.json());
+          // Tidak perlu muat semula seluruh pangkalan data: sesi akan datang kosong tidak digunakan
+          // oleh senarai murid/rekod (tutor sentiasa mencipta kelas pada tarikh sebenar).
         } catch {
           // Lanjutan jadual ialah bantuan; kegagalan tidak menghalang penggunaan lain.
         }
@@ -858,6 +856,84 @@ export function App({
     (indexes[table] ??= new Map(all(table).map((r) => [r.id, r] as [unknown, Row])));
   const lookup = (table: string, id: unknown, field = 'full_name') =>
     String(byId(table).get(id)?.[field] ?? '—');
+  // Indeks hubungan O(1) bagi setiap set data (elak imbasan O(N²) pada setiap ketukan papan kekunci).
+  const rel = useMemo(() => {
+    const today = klDay(new Date());
+    const enrollmentsByStudent = new Map<unknown, Row[]>();
+    for (const e of visible.enrollments || []) {
+      if (e.status !== 'active') continue;
+      const list = enrollmentsByStudent.get(e.student_id);
+      if (list) list.push(e);
+      else enrollmentsByStudent.set(e.student_id, [e]);
+    }
+    const activeTutorByClass = new Map<unknown, Row>();
+    for (const t of visible.class_tutors || []) {
+      if (!t.ends_on && !activeTutorByClass.has(t.class_id)) activeTutorByClass.set(t.class_id, t);
+    }
+    const activeSchedulesByClass = new Map<unknown, Row[]>();
+    for (const r of visible.class_schedules || []) {
+      if (r.effective_to && String(r.effective_to) < today) continue;
+      const list = activeSchedulesByClass.get(r.class_id);
+      if (list) list.push(r);
+      else activeSchedulesByClass.set(r.class_id, [r]);
+    }
+    for (const list of activeSchedulesByClass.values()) {
+      list.sort(
+        (a, b) =>
+          ((Number(a.day_of_week) + 6) % 7) - ((Number(b.day_of_week) + 6) % 7) ||
+          String(a.start_time).localeCompare(String(b.start_time)),
+      );
+    }
+    const studentsById = new Map<unknown, Row>((visible.students || []).map((s) => [s.id, s]));
+    const billingGuardianByStudent = new Map<unknown, unknown>();
+    const billingKidsByGuardian = new Map<unknown, Row[]>();
+    for (const l of visible.student_guardians || []) {
+      if (!l.is_billing_contact) continue;
+      if (!billingGuardianByStudent.has(l.student_id))
+        billingGuardianByStudent.set(l.student_id, l.guardian_id);
+      const st = studentsById.get(l.student_id);
+      if (st && st.status !== 'archived') {
+        const list = billingKidsByGuardian.get(l.guardian_id);
+        if (list) list.push(st);
+        else billingKidsByGuardian.set(l.guardian_id, [st]);
+      }
+    }
+    for (const list of billingKidsByGuardian.values()) {
+      list.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
+    }
+    const verifiedPayIds = new Set<unknown>(
+      (visible.payments || []).filter((p) => p.status === 'verified').map((p) => p.id),
+    );
+    const paidByInvoice = new Map<unknown, number>();
+    for (const a of visible.payment_allocations || []) {
+      if (!verifiedPayIds.has(a.payment_id)) continue;
+      paidByInvoice.set(
+        a.invoice_id,
+        (paidByInvoice.get(a.invoice_id) || 0) + Number(a.amount_sen),
+      );
+    }
+    const invoiceBalanceMap = new Map<
+      unknown,
+      { invoiced: number; paid: number; outstanding: number }
+    >();
+    for (const inv of visible.invoices || []) {
+      const invoiced = Number(inv.total_sen || 0);
+      const paid = paidByInvoice.get(inv.id) || 0;
+      invoiceBalanceMap.set(inv.id, {
+        invoiced,
+        paid,
+        outstanding: Math.max(0, invoiced - paid),
+      });
+    }
+    return {
+      enrollmentsByStudent,
+      activeTutorByClass,
+      activeSchedulesByClass,
+      billingGuardianByStudent,
+      billingKidsByGuardian,
+      invoiceBalanceMap,
+    };
+  }, [visible]);
   const options = (table: string, field = 'full_name'): [string, string][] =>
     all(table)
       .filter((r) => table !== 'staff_profiles' || r.role === 'tutor')
@@ -1830,6 +1906,18 @@ export function App({
         if (!refresh.ok || !fresh)
           throw new Error('Disimpan tetapi muat semula gagal. Muat semula halaman.');
         setData(fresh as Dataset);
+        try {
+          const rawCache = sessionStorage.getItem('aqr.portalCache.v1');
+          if (rawCache) {
+            const parsed = JSON.parse(rawCache) as Record<string, unknown>;
+            sessionStorage.setItem(
+              'aqr.portalCache.v1',
+              JSON.stringify({ ...parsed, data: fresh }),
+            );
+          }
+        } catch {
+          // Abaikan jika storan tab tidak tersedia.
+        }
         setNotice('Rekod berjaya disimpan dalam pangkalan data.');
       }
       setDialog(null);
@@ -1972,10 +2060,8 @@ export function App({
   }
   // Penjaga bil murid (untuk invois dan hubungan WhatsApp).
   const guardianOf = (studentId: unknown) => {
-    const link = all('student_guardians').find(
-      (l) => l.student_id === studentId && l.is_billing_contact,
-    );
-    return link ? byId('guardians').get(link.guardian_id) : undefined;
+    const gid = rel.billingGuardianByStudent.get(studentId);
+    return gid ? byId('guardians').get(gid) : undefined;
   };
   const editGuardian = (studentId: unknown, studentName: unknown) => {
     const g = guardianOf(studentId);
@@ -2355,48 +2441,34 @@ export function App({
     });
   };
   // Program aktif murid dan tutornya (kelas individu disembunyikan daripada pengguna).
+  const dayNames = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
   const programsOf = (studentId: unknown) =>
-    all('enrollments')
-      .filter((e) => e.student_id === studentId && e.status === 'active')
-      .map((e) => {
-        const c = byId('classes').get(e.class_id);
-        const t = all('class_tutors').find((x) => x.class_id === e.class_id && !x.ends_on);
-        const program = lookup('programs', c?.program_id, 'name');
-        const tutorName = t ? lookup('staff_profiles', t.staff_id, 'display_name') : '';
-        // Jadual mingguan aktif: hari, jam, minit setiap sesi dan tarikh tamat.
-        const dayNames = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
-        const rules = all('class_schedules')
-          .filter(
-            (r) =>
-              r.class_id === e.class_id &&
-              // Tarikh KL (bukan UTC): selepas tengah malam KL jadual lama tamat semalam.
-              (!r.effective_to || String(r.effective_to) >= klDate(new Date().toISOString())),
-          )
-          .sort(
-            (a, b) =>
-              ((Number(a.day_of_week) + 6) % 7) - ((Number(b.day_of_week) + 6) % 7) ||
-              String(a.start_time).localeCompare(String(b.start_time)),
-          );
-        const rates = classRates(e.class_id);
-        return {
-          id: String(e.id),
-          classId: e.class_id,
-          programId: c?.program_id,
-          program,
-          tutor: tutorName === '—' ? '' : tutorName,
-          tutorId: t ? String(t.staff_id) : '',
-          // Lajur `flexible` dibaca secara defensif (mungkin belum ada dalam data lama).
-          flexible: !!c?.flexible,
-          feeSen: rates?.fee_sen ?? null,
-          allowanceSen: rates?.allowance_sen ?? null,
-          status: e.status,
-          slots: rules.map(
-            (r) => `${dayNames[Number(r.day_of_week)]} ${String(r.start_time).slice(0, 5)}`,
-          ),
-          minutes: rules[0] ? Number(rules[0].duration_minutes) : null,
-          until: rules[0]?.effective_to ? dateLabel(String(rules[0].effective_to)) : '',
-        };
-      });
+    (rel.enrollmentsByStudent.get(studentId) || []).map((e) => {
+      const c = byId('classes').get(e.class_id);
+      const t = rel.activeTutorByClass.get(e.class_id);
+      const program = lookup('programs', c?.program_id, 'name');
+      const tutorName = t ? lookup('staff_profiles', t.staff_id, 'display_name') : '';
+      const rules = rel.activeSchedulesByClass.get(e.class_id) || [];
+      const rates = classRates(e.class_id);
+      return {
+        id: String(e.id),
+        classId: e.class_id,
+        programId: c?.program_id,
+        program,
+        tutor: tutorName === '—' ? '' : tutorName,
+        tutorId: t ? String(t.staff_id) : '',
+        // Lajur `flexible` dibaca secara defensif (mungkin belum ada dalam data lama).
+        flexible: !!c?.flexible,
+        feeSen: rates?.fee_sen ?? null,
+        allowanceSen: rates?.allowance_sen ?? null,
+        status: e.status,
+        slots: rules.map(
+          (r) => `${dayNames[Number(r.day_of_week)]} ${String(r.start_time).slice(0, 5)}`,
+        ),
+        minutes: rules[0] ? Number(rules[0].duration_minutes) : null,
+        until: rules[0]?.effective_to ? dateLabel(String(rules[0].effective_to)) : '',
+      };
+    });
   const createGuardian = () =>
     setDialog({
       title: 'Tambah penjaga',
@@ -2745,12 +2817,35 @@ export function App({
   // Alih sesi di tempatnya: kehadiran kekal dan halaman kekal pada sesi yang sama.
   const rescheduleSession = (session: Row, start: string) =>
     mutate('move_session', { sid: session.id, new_start: start });
+  const needsAllowances =
+    role !== 'guardian' &&
+    ['dashboard', 'allowance', 'tutors', 'calendar', 'sessions'].includes(section);
   const allowances = useMemo(
-    () => (role === 'guardian' ? [] : allowanceRows(visible, month)),
-    [visible, month, role],
+    () => (needsAllowances ? allowanceRows(visible, month) : []),
+    [visible, month, needsAllowances],
   );
-  const allowanceOf = (tid: unknown) =>
-    allowances.filter((r) => r.tutorId === tid).reduce((n, r) => n + r.payable_sen, 0);
+  const allowanceByTutor = useMemo(() => {
+    const map = new Map<unknown, number>();
+    for (const r of allowances) map.set(r.tutorId, (map.get(r.tutorId) || 0) + r.payable_sen);
+    return map;
+  }, [allowances]);
+  const allowanceOf = (tid: unknown) => allowanceByTutor.get(String(tid)) || 0;
+  const feesMemo = useMemo(
+    () => (section === 'finance' ? feeRows(visible, month) : []),
+    [section, visible, month],
+  );
+  const payStatsCache = useMemo(
+    () => new Map<unknown, ReturnType<typeof sessionPayStats>>(),
+    [visible, month],
+  );
+  const payStatsOf = (sid: unknown) => {
+    let cached = payStatsCache.get(sid);
+    if (!cached) {
+      cached = sessionPayStats(visible, sid, month);
+      payStatsCache.set(sid, cached);
+    }
+    return cached;
+  };
   const metricCards = (items: [string, React.ReactNode, string][]) => (
     <div className="metrics">
       {items.map(([label, value, hint]) => (
@@ -2774,20 +2869,20 @@ export function App({
       return t >= start && t < end;
     });
   }, [visible, month]);
-  const invoices = all('invoices').filter(
-    (i) => i.period === month && !['draft', 'void'].includes(String(i.status)),
-  );
-  const invoiceTotals = invoices.reduce(
-    (n, i) => {
-      const b = invoiceBalance(i, all('payments'), all('payment_allocations'));
-      return {
-        invoiced: n.invoiced + b.invoiced,
-        paid: n.paid + b.paid,
-        outstanding: n.outstanding + b.outstanding,
-      };
-    },
-    { invoiced: 0, paid: 0, outstanding: 0 },
-  );
+  const invoiceTotals = useMemo(() => {
+    let invoiced = 0,
+      paid = 0,
+      outstanding = 0;
+    for (const i of visible.invoices || []) {
+      if (i.period !== month || ['draft', 'void'].includes(String(i.status))) continue;
+      const b = rel.invoiceBalanceMap.get(i.id);
+      if (!b) continue;
+      invoiced += b.invoiced;
+      paid += b.paid;
+      outstanding += b.outstanding;
+    }
+    return { invoiced, paid, outstanding };
+  }, [visible.invoices, month, rel]);
   const metrics =
     role === 'guardian'
       ? [
@@ -3748,6 +3843,9 @@ export function App({
           </>
         );
       }
+      const recordedByClass = new Map<unknown, number>();
+      for (const s of recorded)
+        recordedByClass.set(s.class_id, (recordedByClass.get(s.class_id) || 0) + 1);
       return (
         <>
           {monthCloseCard()}
@@ -3766,7 +3864,7 @@ export function App({
                   const c = byId('classes').get(e.class_id);
                   const counts = classCounts(e.class_id);
                   const name = lookup('students', e.student_id);
-                  const listed = recorded.filter((s) => s.class_id === e.class_id).length;
+                  const listed = recordedByClass.get(e.class_id) || 0;
                   return (
                     <div key={e.id} className="student-card">
                       <button
@@ -4052,7 +4150,7 @@ export function App({
     );
   }
   function financeScreen() {
-    const fees = feeRows(visible, month);
+    const fees = feesMemo;
     const unbilled = fees.filter((f) => !f.guardianId);
     const noRate = fees.filter((f) => f.rate_sen === null);
     const today = klDate(new Date().toISOString());
@@ -4142,7 +4240,7 @@ export function App({
                                 .join(', ')}
                             </small>
                           </span>
-                          <PayBox stats={sessionPayStats(visible, k.id, month)} compact />
+                          <PayBox stats={payStatsOf(k.id)} compact />
                         </div>
                       ))}
                     </section>
@@ -4261,7 +4359,11 @@ export function App({
                   const students = studentIds.map((id) => lookup('students', id));
                   return {
                     i,
-                    b: invoiceBalance(i, all('payments'), all('payment_allocations')),
+                    b: rel.invoiceBalanceMap.get(i.id) || {
+                      invoiced: Number(i.total_sen || 0),
+                      paid: 0,
+                      outstanding: Number(i.total_sen || 0),
+                    },
                     students,
                     haystack: [
                       i.number,
@@ -4548,18 +4650,10 @@ export function App({
   // Baki anak bulan ini: baki invois, atau sesi belum dibayar × harga sesi jika invois belum dijana.
   const childDue = (sid: unknown) => {
     const fee = classFee(visible, primaryClass(visible, sid), `${month}-01`);
-    return Math.max(
-      childOwed(visible, sid, month),
-      sessionPayStats(visible, sid, month).unpaid * (fee || 0),
-    );
+    return Math.max(childOwed(visible, sid, month), payStatsOf(sid).unpaid * (fee || 0));
   };
   // Anak bil seorang penjaga (tidak diarkibkan).
-  const billingKids = (gid: unknown) =>
-    all('student_guardians')
-      .filter((l) => l.guardian_id === gid && l.is_billing_contact)
-      .map((l) => all('students').find((x) => x.id === l.student_id && x.status !== 'archived'))
-      .filter((x): x is Row => !!x)
-      .sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
+  const billingKids = (gid: unknown) => rel.billingKidsByGuardian.get(gid) || [];
   // "Sudah bayar": satu amaun keluarga (kosong = baki penuh); tarikh lalai hari ini. Sistem melunaskan
   // baki invois dahulu; lebihan menjadi kredit sesi; sesi dibayar yang belum dilaksanakan menjadi sesi
   // ganti tutor (migrasi 52).

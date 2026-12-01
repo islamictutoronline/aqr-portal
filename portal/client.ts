@@ -1,6 +1,6 @@
 import { createClient, type User } from '@supabase/supabase-js';
-import { Role, passwordProblem } from '../src/lib/core';
-import { loadData } from '../src/lib/data';
+import { Dataset, Role, passwordProblem } from '../src/lib/core';
+import { applyCachedLogoUrl, loadData, normalizeDataset } from '../src/lib/data';
 import { executeMutation } from '../src/lib/mutations';
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -45,9 +45,68 @@ export type PortalContext = {
 // Keselamatan kekal dikawal oleh JWT + RLS pada pelayan bagi setiap pertanyaan/RPC.
 let cachedCtx: { userId: string; ctx: PortalContext } | null = null;
 let ctxInFlight: Promise<PortalContext> | null = null;
+let missingBootstrapRpc = false;
 export function clearContextCache() {
   cachedCtx = null;
   ctxInFlight = null;
+}
+export function primeContextCache(userId: string, ctx: PortalContext) {
+  cachedCtx = { userId, ctx };
+}
+function isMissingBootstrap(error: { code?: string; message?: string }) {
+  return (
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    (/load_portal_bootstrap/i.test(String(error.message || '')) &&
+      /not find|does not exist|schema cache/i.test(String(error.message || '')))
+  );
+}
+export async function bootstrapPortal(
+  knownUser?: User | null,
+  force = false,
+): Promise<{ ctx: PortalContext; data: Dataset }> {
+  const user = await resolveUser(knownUser, force);
+  if (!missingBootstrapRpc) {
+    const { data: raw, error } = await db.rpc('load_portal_bootstrap');
+    if (!error && raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const box = raw as {
+        pending?: boolean;
+        ctx?: {
+          org: string;
+          role: Role;
+          name: string;
+          staffId?: string | null;
+          guardianId?: string | null;
+        };
+        data?: Record<string, unknown>;
+      };
+      if (box.pending) throw new AccessPending('Akaun belum diluluskan atau anak belum dipautkan.');
+      if (box.ctx && box.data) {
+        const ctx: PortalContext = {
+          db,
+          org: box.ctx.org,
+          role: box.ctx.role,
+          name: box.ctx.name,
+          staffId: box.ctx.staffId || undefined,
+          guardianId: box.ctx.guardianId || undefined,
+          passwordSet: Boolean(user.user_metadata?.password_set),
+          mustChangePassword:
+            box.ctx.role === 'guardian' ? false : Boolean(user.user_metadata?.must_change_password),
+        };
+        cachedCtx = { userId: user.id, ctx };
+        const dataset = normalizeDataset(box.data);
+        applyCachedLogoUrl(dataset);
+        return { ctx, data: dataset };
+      }
+    }
+    if (error && isMissingBootstrap(error)) {
+      missingBootstrapRpc = true;
+    } else if (error) {
+      throw new Error(error.message || 'Akaun belum dapat dimuatkan.');
+    }
+  }
+  const ctx = await getContext(user, force);
+  return { ctx, data: await loadData(ctx) };
 }
 async function resolveUser(knownUser?: User | null, force = false): Promise<User> {
   if (knownUser) return knownUser;
@@ -148,12 +207,29 @@ export async function staticTransport(input: string, init?: RequestInit) {
     const path = new URL(input, window.location.origin).pathname;
     if (path === '/api/logout') {
       clearContextCache();
+      try {
+        sessionStorage.removeItem('aqr.portalCache.v1');
+      } catch {
+        // Abaikan jika storan disekat.
+      }
       const { error } = await db.auth.signOut({ scope: 'local' });
       if (error) throw error;
       return Response.json({ saved: true });
     }
     const ctx = await getContext();
     if (path === '/api/data') return Response.json(await loadData(ctx));
+    if (path === '/api/report-snapshot') {
+      const id = new URL(input, window.location.origin).searchParams.get('id');
+      if (!id) throw new Error('ID laporan diperlukan.');
+      const { data, error } = await db
+        .from('monthly_student_reports')
+        .select('snapshot')
+        .eq('organization_id', ctx.org)
+        .eq('id', id)
+        .maybeSingle();
+      if (error) throw new Error('Laporan tidak dapat dimuatkan.');
+      return Response.json({ snapshot: data?.snapshot ?? null });
+    }
     if (path === '/api/mutate') {
       const input = JSON.parse(String(init?.body));
       try {

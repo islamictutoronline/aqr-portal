@@ -73,8 +73,16 @@ export function GuardianDelivery({
   async function build(f: Family, source: Dataset = data) {
     const { reportPdf, financialPdf, mergePdfs } = await import('@/lib/student-reports');
     const parts: Uint8Array[] = [];
-    for (const r of f.reports.filter((x) => x.status === 'approved'))
-      parts.push(await reportPdf(r.snapshot as StudentSnapshot, true, demo));
+    for (const r of f.reports.filter((x) => x.status === 'approved')) {
+      let snap = r.snapshot as StudentSnapshot | null | undefined;
+      if (!snap) {
+        const res = await apiFetch(`/api/report-snapshot?id=${encodeURIComponent(String(r.id))}`);
+        const body = (await res.json()) as { snapshot?: StudentSnapshot | null };
+        snap = body.snapshot ?? null;
+      }
+      if (!snap) throw new Error('Kandungan laporan tidak ditemui.');
+      parts.push(await reportPdf(snap, true, demo));
+    }
     if (f.invoice)
       parts.push(await financialPdf(f.invoice, 'invoice', demo, invoiceDetails(source, f.invoice)));
     if (!parts.length) throw new Error('Tiada laporan diluluskan atau invois');

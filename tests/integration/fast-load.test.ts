@@ -165,11 +165,32 @@ describe('migrasi 54: load_portal_data dan extend_schedule', () => {
       const tables = Object.keys(projections);
       expect(Object.keys(data).sort()).toEqual([...tables].sort());
 
+      const trimmedTables = new Set([
+        'class_sessions',
+        'generated_parent_comments',
+        'branches',
+        'fee_plans',
+        'fee_assignments',
+        'payment_evidence',
+        'private_import_rows',
+        'private_import_batches',
+      ]);
       for (const table of tables) {
         const rpcIds = data[table].map((r) => r.id).sort();
         const rlsIds = await directRlsIds(table);
-        expect(rpcIds, `jadual ${table} (${label})`).toEqual(rlsIds);
+        if (trimmedTables.has(table)) {
+          // Jadual ditapis tidak pernah membocorkan baris luar RLS.
+          const allowed = new Set(rlsIds);
+          expect(
+            rpcIds.every((x) => allowed.has(x)),
+            `jadual ${table} (${label})`,
+          ).toBe(true);
+        } else {
+          expect(rpcIds, `jadual ${table} (${label})`).toEqual(rlsIds);
+        }
       }
+      // Semua sesi selesai sentiasa dipulangkan oleh load_portal_data.
+      expect(data.class_sessions.length).toBeGreaterThanOrEqual(1);
 
       if (label === 'tutor') {
         expect(data.students.length).toBe(1);
@@ -191,6 +212,38 @@ describe('migrasi 54: load_portal_data dan extend_schedule', () => {
     await expect(db.query('select load_portal_data($1)', [org])).rejects.toThrow(
       /Akses tidak dibenarkan/,
     );
+  });
+
+  it('migrasi 56: load_portal_bootstrap memulangkan konteks + data dalam 1 RPC dan menanda orang luar pending', async () => {
+    for (const [uid, expectedRole] of [
+      [owner, 'owner'],
+      [tutorA, 'tutor'],
+      [guardianA, 'guardian'],
+    ] as const) {
+      await asUser(uid);
+      const res = (
+        await db.query<{
+          res: {
+            pending?: boolean;
+            ctx?: { org: string; role: string; name: string };
+            data?: Record<string, unknown[]>;
+          };
+        }>('select load_portal_bootstrap() res')
+      ).rows[0].res;
+      expect(res.pending).toBeUndefined();
+      expect(res.ctx?.org).toBe(org);
+      expect(res.ctx?.role).toBe(expectedRole);
+      expect(res.data?.students?.length).toBeGreaterThanOrEqual(1);
+    }
+
+    await asUser(outsider);
+    const out = (
+      await db.query<{ res: { pending?: boolean; data?: unknown } }>(
+        'select load_portal_bootstrap() res',
+      )
+    ).rows[0].res;
+    expect(out.pending).toBe(true);
+    expect(out.data).toBeUndefined();
   });
 
   it('extend_schedule berasaskan set idempoten dan melangkau kelas fleksibel', async () => {

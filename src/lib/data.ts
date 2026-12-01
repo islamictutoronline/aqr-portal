@@ -137,13 +137,37 @@ function isMissingRpc(error: { code?: string; message?: string }) {
   );
 }
 
-function normalizeDataset(raw: Record<string, unknown>): Dataset {
+export function normalizeDataset(raw: Record<string, unknown>): Dataset {
   const out: Dataset = {};
   for (const table of Object.keys(projections)) {
     const rows = raw[table];
     out[table] = Array.isArray(rows) ? (rows as Row[]) : [];
   }
   return out;
+}
+
+export function applyCachedLogoUrl(dataset: Dataset) {
+  const logo = dataset.organizations?.[0]?.logo_path;
+  if (!logo) return;
+  const cached = logoUrlCache.get(String(logo));
+  if (cached && cached.expiresAt > Date.now()) {
+    dataset.organizations[0].logo_url = cached.url;
+  }
+}
+
+export async function resolveLogoUrl(db: SupabaseClient, logoPath: string): Promise<string | null> {
+  const cached = logoUrlCache.get(logoPath);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  try {
+    const { data } = await db.storage.from('academy-logos').createSignedUrl(logoPath, 3600);
+    if (data?.signedUrl) {
+      logoUrlCache.set(logoPath, { url: data.signedUrl, expiresAt: Date.now() + LOGO_TTL_MS });
+      return data.signedUrl;
+    }
+  } catch {
+    // Logo ialah hiasan pilihan; kegagalan storan tidak boleh melambatkan atau menggagalkan muat data.
+  }
+  return null;
 }
 
 async function mapWithLimit<T, R>(
@@ -163,37 +187,18 @@ async function mapWithLimit<T, R>(
   return results;
 }
 
-async function attachLogoUrl(db: SupabaseClient, dataset: Dataset) {
-  const logo = dataset.organizations?.[0]?.logo_path;
-  if (!logo) return;
-  const key = String(logo);
-  const cached = logoUrlCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    dataset.organizations[0].logo_url = cached.url;
-    return;
-  }
-  try {
-    const { data } = await db.storage.from('academy-logos').createSignedUrl(key, 3600);
-    if (data?.signedUrl) {
-      logoUrlCache.set(key, { url: data.signedUrl, expiresAt: Date.now() + LOGO_TTL_MS });
-      dataset.organizations[0].logo_url = data.signedUrl;
-    }
-  } catch {
-    // Logo ialah hiasan pilihan; kegagalan storan tidak boleh melambatkan atau menggagalkan muat data.
-  }
-}
-
 export async function loadData(ctx: {
   db: SupabaseClient;
   org: string;
   role?: Role;
 }): Promise<Dataset> {
-  // Laluan pantas (migrasi 54): 1 panggilan RPC berbanding ~48 permintaan jadual berasingan.
+  // Laluan pantas (migrasi 54/56): 1 panggilan RPC berbanding ~48 permintaan jadual berasingan.
   if (!missingPortalRpc.has(ctx.db)) {
     const { data, error } = await ctx.db.rpc('load_portal_data', { org: ctx.org });
     if (!error && data && typeof data === 'object' && !Array.isArray(data)) {
       const dataset = normalizeDataset(data as Record<string, unknown>);
-      await attachLogoUrl(ctx.db, dataset);
+      // Jangan sekat paparan menunggu URL bertandatangan logo; guna cache jika ada.
+      applyCachedLogoUrl(dataset);
       return dataset;
     }
     if (error && isMissingRpc(error)) {
@@ -239,6 +244,6 @@ export async function loadData(ctx: {
     return [table, rows] as const;
   });
   const dataset = Object.fromEntries(pairs) as unknown as Dataset;
-  await attachLogoUrl(ctx.db, dataset);
+  applyCachedLogoUrl(dataset);
   return dataset;
 }

@@ -1,12 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
-import { loadData, projections } from '../../src/lib/data';
+import { loadData, projections, resolveLogoUrl } from '../../src/lib/data';
 import { demoData } from '../../src/lib/demo';
 import { demoFamilyPayment, sessionPayStats, studentCarry } from '../../src/lib/billing';
 import { quotaCarry, quotaUsed } from '../../src/lib/monthly-quota';
 
 describe('loadData (RPC pantas & sandaran berfokus peranan)', () => {
-  it('menggunakan 1 panggilan RPC load_portal_data apabila tersedia dan mencache URL logo', async () => {
+  it('menggunakan 1 panggilan RPC load_portal_data tanpa menyekat pada logo dan mencache URL logo', async () => {
     const sample = {
       organizations: [{ id: 'org-1', name: 'AQR', logo_path: 'org-1/logo.png' }],
       students: [{ id: 's-1', full_name: 'Ali' }],
@@ -23,15 +23,20 @@ describe('loadData (RPC pantas & sandaran berfokus peranan)', () => {
       storage: { from: () => ({ createSignedUrl }) },
     } as unknown as SupabaseClient;
 
+    // Muat pertama tidak menyekat pada createSignedUrl (logo dimuat di latar).
     const first = await loadData({ db, org: 'org-1', role: 'owner' });
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith('load_portal_data', { org: 'org-1' });
     expect(from).not.toHaveBeenCalled();
+    expect(createSignedUrl).not.toHaveBeenCalled();
     expect(first.students).toEqual([{ id: 's-1', full_name: 'Ali' }]);
-    expect(first.organizations[0].logo_url).toBe('https://cdn.example/logo.png');
     expect(Object.keys(first).sort()).toEqual(Object.keys(projections).sort());
 
-    // Muat kedua menggunakan cache URL logo tanpa memanggil storage semula.
+    // Resolve logo di latar sekali, kemudian cache digunakan secara segerak pada muat kedua.
+    expect(await resolveLogoUrl(db, 'org-1/logo.png')).toBe('https://cdn.example/logo.png');
+    expect(await resolveLogoUrl(db, 'org-1/logo.png')).toBe('https://cdn.example/logo.png');
+    expect(createSignedUrl).toHaveBeenCalledTimes(1);
+
     const second = await loadData({ db, org: 'org-1', role: 'owner' });
     expect(createSignedUrl).toHaveBeenCalledTimes(1);
     expect(second.organizations[0].logo_url).toBe('https://cdn.example/logo.png');

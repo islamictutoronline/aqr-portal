@@ -2,6 +2,19 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Pembetulan punca masih perlahan: bootstrap 1 RPC, pengecilan payload, cache tab & pembetulan O(N²) — 1 Disember 2026 (migrasi 56)
+
+Aduan pengguna: "semak bug kenapa masih slow" (selepas Migrasi 54). Enam punca sebenar ditemui dan dibaiki:
+
+1. **Bug perlumbaan muat berganda (`portal/main.tsx`)**: ketika `getSession()` sedang berjalan, acara `SIGNED_IN` tiba semasa `pendingUser` masih kosong lalu menempah `.then(() => load())` tanpa menyemak semula `incomingUser !== lastUser` — menyebabkan skrin memuat dua kali berturut-turut. Dibaiki dengan semakan semula di dalam `.then()`.
+2. **4–5 pusingan rangkaian berjujukan + logo menyekat render (`portal/main.tsx`, `portal/client.ts`, `src/lib/data.ts`)**: `getSession` → `staff_profiles` → `staff_memberships` → `load_portal_data` → `await createSignedUrl(logo)`. Disatukan kepada **1 RPC `public.load_portal_bootstrap()`** (Migrasi 56) yang memulangkan `{ ctx, data }` sekali gus (sandaran automatik ke `getContext + loadData` jika Migrasi 56 belum dipasang), dan `resolveLogoUrl` kini dijalankan di latar tanpa menyekat paparan.
+3. **Payload `load_portal_data` terlalu besar (`supabase/migrations/202612010056_ultra_fast_bootstrap.sql`)**: sebelum ini ia memuat turun ribuan baris `class_sessions` `scheduled` kosong jauh ke hadapan (sehingga 2027), sesi `cancelled`/`rescheduled`, komen `retracted`, 5 jadual tidak diguna (`branches`, `fee_plans`, `fee_assignments`, `payment_evidence`, `private_import_batches`), dan `snapshot` JSON besar laporan bulanan lama (>2 bulan). Kini ditapis kepada rekod aktif sahaja; laporan arkib (>2 bulan) dimuat secara malas melalui `/api/report-snapshot?id=…` (`monthly-reports.tsx`, `guardian-delivery.tsx`).
+4. **Muat semula penuh kali kedua selepas 1.5 s (`src/components/app.tsx`)**: `extend_schedule` tidak lagi mencetuskan `/api/data` penuh kerana senarai murid/rekod tutor sentiasa mencipta kelas pada tarikh sebenar (`create_session`).
+5. **Tiada cache tab (`portal/main.tsx`, `src/components/app.tsx`)**: ditambah cache `sessionStorage` (`aqr.portalCache.v1` ikut `user.id`, dipadam pada log keluar) supaya muat semula dalam tab sama dipaparkan serta-merta sambil menyegar di latar.
+6. **Imbasan CPU O(N²) pada setiap klik/ketukan papan kekunci (`src/components/app.tsx`, `src/lib/reporting.ts`)**: `invoiceTotals` (dahulu O(I × (P + A)) tidak dimemo pada setiap render), `programsOf`/`guardianOf`/`billingKids`, `feeRows`, `sessionPayStats` (dipanggil 2× setiap anak), `effectiveAllowance` (`class_rate_overrides`/`tutor_rate_overrides`), `recordedByClass` dan `allowances` (kini hanya dikira pada halaman berkaitan) semuanya diindeks ke `Map`/`WeakMap` O(1) dan dimemo.
+
+- **Bukti setempat:** `npm run db:sql` (56 migrasi), `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail termasuk ujian PGlite `load_portal_bootstrap()` dan tapisan RLS dalam `tests/integration/fast-load.test.ts` + `tests/unit/fast-load.test.ts`), `build:pages`, `test:pages` **116/116**.
+
 ## Pembersihan AI slop, permudahan UI/UX Admin & Tutor, pembetulan bug, dan kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (dideploy: commit c926516, Pages run 46613316923, aset index-Dppk65IY.js / index-ChIMNMV_.css; migrasi 55 dipasang)
 
 Permintaan pengguna: (1) buang semua AI slop dan butang yang tidak berguna bagi Admin dan Tutor; mudahkan paparan Admin & Tutor serta buang ciri berulang/memeningkan; selesaikan semua bug yang menyebabkan web tersekat/rosak; (2) tukar kadar **Fardhu Ain Dewasa** (30 minit) kepada Yuran **RM20** dan Elaun **RM18**, kemudian push dan deploy.

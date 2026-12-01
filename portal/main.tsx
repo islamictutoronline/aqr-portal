@@ -3,15 +3,17 @@ import { createRoot } from 'react-dom/client';
 import { App } from '../src/components/app';
 import { Dataset } from '../src/lib/core';
 import { demoData } from '../src/lib/demo';
-import { loadData } from '../src/lib/data';
+import { resolveLogoUrl } from '../src/lib/data';
 import { installTransport } from '../src/lib/transport';
 import {
   db,
   configured,
-  getContext,
+  bootstrapPortal,
   clearContextCache,
+  primeContextCache,
   staticTransport,
   AccessPending,
+  type PortalContext,
 } from './client';
 import '@fontsource/plus-jakarta-sans/400.css';
 import '@fontsource/plus-jakarta-sans/500.css';
@@ -22,7 +24,38 @@ import '../src/app/globals.css';
 installTransport(staticTransport);
 // Data rekaan hanya untuk pembangunan dan ujian automatik; binaan terbitan tidak membukanya.
 const demoAllowed = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO === '1';
-type Loaded = { ctx: Awaited<ReturnType<typeof getContext>>; data: Dataset };
+type Loaded = { ctx: PortalContext; data: Dataset };
+const TAB_CACHE_KEY = 'aqr.portalCache.v1';
+type SerializedCtx = Omit<PortalContext, 'db'>;
+function readTabCache(userId: string): Loaded | null {
+  try {
+    const raw = sessionStorage.getItem(TAB_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { userId?: string; ctx?: SerializedCtx; data?: Dataset };
+    if (parsed.userId !== userId || !parsed.ctx || !parsed.data) return null;
+    const ctx: PortalContext = { ...parsed.ctx, db };
+    primeContextCache(userId, ctx);
+    return { ctx, data: parsed.data };
+  } catch {
+    return null;
+  }
+}
+function writeTabCache(userId: string, loaded: Loaded) {
+  try {
+    const { db: _omit, ...ctx } = loaded.ctx;
+    void _omit;
+    sessionStorage.setItem(TAB_CACHE_KEY, JSON.stringify({ userId, ctx, data: loaded.data }));
+  } catch {
+    // Storan tab penuh atau disekat: abaikan tanpa mengganggu operasi.
+  }
+}
+function clearTabCache() {
+  try {
+    sessionStorage.removeItem(TAB_CACHE_KEY);
+  } catch {
+    // Abaikan jika storan disekat.
+  }
+}
 // Kata laluan menjadi cara lalai; kod e-mel untuk kali pertama atau lupa kata laluan.
 function prefersPassword() {
   try {
@@ -137,32 +170,51 @@ function Root() {
           return;
         }
         pendingUser = session.user.id;
-        // Sedang memuatkan akaun: papar skrin muat, bukan borang pendaftaran tutor.
-        if (!background) setLoading(true);
-        const attempt = async (user?: typeof session.user | null, force = false) => {
-          const ctx = await getContext(user, force);
-          return { ctx, data: await loadData(ctx) };
-        };
+        // Jika tab sudah mempunyai cache sesi ini, papar serta-merta sambil menyegarkan di latar.
+        const cached = !background && !lastUser ? readTabCache(session.user.id) : null;
+        if (cached && alive && gen === generation) {
+          setLoaded(cached);
+          setLoading(false);
+        } else if (!background) {
+          // Sedang memuatkan akaun: papar skrin muat, bukan borang pendaftaran tutor.
+          setLoading(true);
+        }
         let got: Loaded;
         try {
-          got = await attempt(session.user, false);
+          got = await bootstrapPortal(session.user, false);
         } catch (e) {
           // Cuba sekali lagi selepas memperbaharui token (iPad/telefon: token lama atau talian goyah).
           if (e instanceof AccessPending) throw e;
           clearContextCache();
           const refreshed = await db.auth.refreshSession().catch(() => undefined);
-          got = await attempt(refreshed?.data?.session?.user ?? null, true);
+          got = await bootstrapPortal(refreshed?.data?.session?.user ?? null, true);
         }
         if (alive && gen === generation) {
           lastLoad = Date.now();
           lastUser = session.user.id;
+          writeTabCache(session.user.id, got);
           setLoaded(got);
           setFailed('');
           setMessage('');
+          // Muatkan URL bertandatangan logo secara tidak menyekat di latar.
+          const logoPath = got.data.organizations?.[0]?.logo_path;
+          if (logoPath && !got.data.organizations?.[0]?.logo_url) {
+            void resolveLogoUrl(db, String(logoPath)).then((signedUrl) => {
+              if (!signedUrl || !alive || gen !== generation) return;
+              setLoaded((cur) => {
+                if (!cur?.data.organizations?.[0]) return cur;
+                const nextOrgs = cur.data.organizations.map((o, i) =>
+                  i === 0 ? { ...o, logo_url: signedUrl } : o,
+                );
+                return { ...cur, data: { ...cur.data, organizations: nextOrgs } };
+              });
+            });
+          }
         }
       } catch (e) {
         // Muat semula latar yang gagal (contoh: rangkaian terputus seketika) mengekalkan data sedia ada.
-        if (alive && !background && gen === generation) {
+        const hasCache = Boolean(pendingUser && readTabCache(pendingUser));
+        if (alive && !background && !hasCache && gen === generation) {
           setLoaded(null);
           const text = e instanceof Error ? e.message : 'Akses gagal';
           if (e instanceof AccessPending) {
@@ -181,19 +233,29 @@ function Root() {
       if (event === 'SIGNED_OUT') {
         generation++;
         lastUser = '';
+        pendingUser = '';
         clearContextCache();
+        clearTabCache();
         setLoaded(null);
         setSigned(false);
         setFailed('');
       } else if (
         event === 'SIGNED_IN' &&
-        session?.user.id !== lastUser &&
-        !(inFlight && session?.user.id === pendingUser)
+        session?.user.id &&
+        session.user.id !== lastUser &&
+        !(inFlight && session.user.id === pendingUser)
       ) {
-        // supabase-js juga menghantar SIGNED_IN apabila tab kembali aktif; muat hanya untuk pengguna baharu.
-        // Muat yang sedang berjalan (pengguna lama) diabaikan; muat semula selepas ia selesai.
+        // supabase-js juga menghantar SIGNED_IN semasa getSession() sedang berjalan; semak semula
+        // selepas muat semasa selesai supaya tidak memuat dua kali berturut-turut.
+        const incomingUser = session.user.id;
         if (lastUser) generation++;
-        setTimeout(() => void (inFlight ?? Promise.resolve()).then(() => load()), 0);
+        setTimeout(
+          () =>
+            void (inFlight ?? Promise.resolve()).then(() => {
+              if (alive && incomingUser !== lastUser) void load();
+            }),
+          0,
+        );
       }
     });
     const visible = () => {

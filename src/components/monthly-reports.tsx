@@ -148,32 +148,77 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     }
     setMessage('Status penghantaran manual disimpan.');
   }
+  const studentNameOf = (r: Row) => {
+    const snap = r.snapshot as StudentSnapshot | null | undefined;
+    if (snap?.student_name) return snap.student_name;
+    const st = (data.students || []).find((s) => s.id === r.student_id);
+    return String(st?.full_name || 'Murid');
+  };
+  const ensureSnapshot = async (r: Row): Promise<StudentSnapshot> => {
+    if (r.snapshot) return r.snapshot as StudentSnapshot;
+    const res = await apiFetch(`/api/report-snapshot?id=${encodeURIComponent(String(r.id))}`);
+    const body = (await res.json()) as { snapshot?: StudentSnapshot | null; error?: string };
+    if (!res.ok || !body.snapshot)
+      throw new Error(body.error || 'Kandungan laporan tidak dapat dimuatkan.');
+    const snap = body.snapshot;
+    onData({
+      ...data,
+      monthly_student_reports: (data.monthly_student_reports || []).map((x) =>
+        x.id === r.id ? { ...x, snapshot: snap } : x,
+      ),
+    });
+    return snap;
+  };
+  const hydrateReports = async (list: Row[]) => {
+    const out: Row[] = [];
+    for (const r of list) {
+      if (r.status !== 'approved' || r.snapshot) out.push(r);
+      else out.push({ ...r, snapshot: await ensureSnapshot(r) });
+    }
+    return out;
+  };
   // Satu baris laporan murid (digunakan dalam kumpulan tutor untuk admin, atau grid untuk penjaga).
   const reportRow = (r: Row) => {
-    const snapshot = r.snapshot as StudentSnapshot;
+    const snapshot = r.snapshot as StudentSnapshot | null | undefined;
+    const displayName = studentNameOf(r);
     return (
       <article className="report-item" key={r.id}>
         <p className="eyebrow">{r.status === 'approved' ? 'DILULUSKAN' : 'DRAF'}</p>
-        <h3>{snapshot.student_name}</h3>
+        <h3>{displayName}</h3>
         <p>
-          {snapshot.attendance.length} rekod kehadiran · {snapshot.feedback.length} ulasan
-          {snapshot.tutor_remark ? ' · rumusan tutor ✓' : ''}
+          {snapshot ? (
+            <>
+              {snapshot.attendance.length} rekod kehadiran · {snapshot.feedback.length} ulasan
+              {snapshot.tutor_remark ? ' · rumusan tutor ✓' : ''}
+            </>
+          ) : (
+            'Laporan arkib · klik untuk muat kandungan'
+          )}
         </p>
         <div className="button-row">
-          <button disabled={busy} onClick={() => setPreview(r)}>
+          <button
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const snap = await ensureSnapshot(r);
+                setPreview({ ...r, snapshot: snap });
+              })
+            }
+          >
             Lihat laporan
           </button>
           <button
             disabled={busy}
             onClick={() =>
-              void run(async () =>
+              void run(async () => {
+                const snap = await ensureSnapshot(r);
                 downloadBlob(
-                  new Blob([await reportPdf(snapshot, r.status === 'approved', demo)], {
+                  new Blob([await reportPdf(snap, r.status === 'approved', demo)], {
                     type: 'application/pdf',
                   }),
-                  reportFileName(snapshot.student_name, String(r.period)),
-                ),
-              )
+                  reportFileName(snap.student_name, String(r.period)),
+                );
+              })
             }
           >
             {r.status === 'approved' ? 'Muat turun PDF' : 'PDF draf'}
@@ -198,7 +243,7 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
                     onClick={() => {
                       setDraft(
                         whatsappDraft(
-                          snapshot.student_name,
+                          displayName,
                           String(r.period),
                           location.origin + location.pathname.split('/demo')[0],
                         ),
@@ -210,7 +255,7 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
                   <label>
                     Status manual
                     <select
-                      aria-label={`Status penghantaran ${snapshot.student_name} kepada ${g.full_name}`}
+                      aria-label={`Status penghantaran ${displayName} kepada ${g.full_name}`}
                       disabled={busy}
                       value={String(status)}
                       onChange={(e) => void run(() => delivery(r, g, e.target.value))}
@@ -247,11 +292,7 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
         : 'Tanpa tutor',
       reports: reports
         .filter((r) => tutorOf(r.student_id) === id)
-        .sort((x, y) =>
-          String((x.snapshot as StudentSnapshot).student_name).localeCompare(
-            String((y.snapshot as StudentSnapshot).student_name),
-          ),
-        ),
+        .sort((x, y) => studentNameOf(x).localeCompare(studentNameOf(y))),
     }))
     .sort((x, y) => x.name.localeCompare(y.name));
   return (
@@ -278,7 +319,7 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
             onClick={() =>
               void run(async () => {
                 downloadBlob(
-                  await reportsZip(reports, demo),
+                  await reportsZip(await hydrateReports(reports), demo),
                   fileName(['Laporan Bulanan', monthLabel(month)], 'zip'),
                 );
                 setMessage('ZIP mengandungi laporan diluluskan sahaja.');
@@ -332,7 +373,7 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
                       onClick={() =>
                         void run(async () => {
                           downloadBlob(
-                            await reportsZip(g.reports, demo),
+                            await reportsZip(await hydrateReports(g.reports), demo),
                             fileName(['Laporan Bulanan', g.name, monthLabel(month)], 'zip'),
                           );
                           setMessage('ZIP mengandungi laporan diluluskan sahaja.');
