@@ -2,7 +2,7 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Pembersihan AI slop, permudahan UI/UX Admin & Tutor, pembetulan bug, dan kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (migrasi 55)
+## Pembersihan AI slop, permudahan UI/UX Admin & Tutor, pembetulan bug, dan kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (dideploy: commit c926516, Pages run 46613316923, aset index-Dppk65IY.js / index-ChIMNMV_.css; migrasi 55 dipasang)
 
 Permintaan pengguna: (1) buang semua AI slop dan butang yang tidak berguna bagi Admin dan Tutor; mudahkan paparan Admin & Tutor serta buang ciri berulang/memeningkan; selesaikan semua bug yang menyebabkan web tersekat/rosak; (2) tukar kadar **Fardhu Ain Dewasa** (30 minit) kepada Yuran **RM20** dan Elaun **RM18**, kemudian push dan deploy.
 
@@ -24,7 +24,8 @@ Permintaan pengguna: (1) buang semua AI slop dan butang yang tidak berguna bagi 
 - **Kadar Fardhu Ain Dewasa (`src/lib/core.ts`, `src/components/app.tsx`, `supabase/migrations/202612010055_fardhu_ain_dewasa_rates.sql`, `supabase/setup-all.sql`)**:
   - `rateReference` untuk `FARDHU_AIN_DEWASA` (30 minit) dikemas kini daripada RM13 (`1300`) → **RM18 (`1800`)**; `feeReference` kekal **RM20 (`2000`)**; `financeScreen()` menapis `program_fee_rates` aktif sahaja (`!effective_to || effective_to >= today`) supaya versi kadar lama tidak berulang dalam jadual.
   - **Migrasi 55** (`supabase/migrations/202612010055_fardhu_ain_dewasa_rates.sql`, idempotent, `setup-all.sql` = 55 migrasi): menutup kadar lama `FARDHU_AIN_DEWASA` pada `2026-11-30` dan menetapkan Yuran **RM20** + Elaun **RM18** mulai `2026-12-01` tanpa mengganggu rekod bulan lepas. Perlu dijalankan di Supabase SQL Editor untuk pangkalan data sebenar.
-- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail, termasuk semakan kadar `FARDHU_AIN_DEWASA` + PGlite 55 migrasi), `build:pages`, `build` (Next.js 16.4.3 — amaran keselamatan Next.js sedia ada), `test:pages` **116/116**, dan 7 tangkapan skrin desktop & telefon 390px (`overflow: false`). **Status:** dipush ke `main` untuk deploy GitHub Pages; **belum:** pemasangan Migrasi 55 di Supabase sebenar oleh pengguna.
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail, termasuk semakan kadar `FARDHU_AIN_DEWASA` + PGlite 55 migrasi), `build:pages`, `build` (Next.js 16.4.3 — amaran keselamatan Next.js sedia ada), `test:pages` **116/116**, dan 7 tangkapan skrin desktop & telefon 390px (`overflow: false`).
+- **Status:** commit `c926516`; [AQR checks #46612865600](https://github.com/islamictutoronline/aqr-portal/actions/runs/46612865600) dan [AQR GitHub Pages #46613316923](https://github.com/islamictutoronline/aqr-portal/actions/runs/46613316923) **success**; portal sebenar HTTP 200 dengan aset `assets/index-Dppk65IY.js` dan `assets/index-ChIMNMV_.css`; **Migrasi 55 dipasang pengguna di Supabase (1 Dis, "Success")**. **Belum:** ujian sesi log masuk sebenar pada Supabase.
 
 ## Pembetulan kotak sesi tambahan + notifikasi mesej Selesai untuk admin — 1 Disember 2026 (dideploy: commit 27a2d75, Pages run 46601042930, aset index-Dg7cpw6C.js / index-CQqdLRuL.css; tiada migrasi)
 

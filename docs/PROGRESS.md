@@ -2,13 +2,13 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Pembersihan AI slop, permudahan UX Admin/Tutor, pembetulan bug & kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (migrasi 55):
+Pembersihan AI slop, permudahan UX Admin/Tutor, pembetulan bug & kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (dideploy: commit `c926516`, Pages `#46613316923`, migrasi 55 dipasang):
 
 - [x] Buang AI slop & butang tidak berguna: orbit hiasan, metrik pelangi 5 warna, kapsyen `RUANG ANDA`, ikon `Sparkles`, eyebrow berulang, jargon pembangun (`Template v1`, `RLS`), kad/butang Google Sheets yang gagal di GitHub Pages, kad legasi `Pelan yuran` & `Rekod bayaran`, alat mati `tools.tsx`, dan butang berganda `Pautkan penjaga`.
 - [x] Mudahkan UX Admin & Tutor: sepanduk ringkas dengan pintasan pantas, kad `Perlu tindakan` boleh diklik, `Laporan` bertab (`Hantar kepada ibu bapa` | `Semak & lulus laporan` | `Excel & CSV` untuk admin; `Laporan kelas murid saya` | `Excel & CSV` untuk tutor), `Sejarah bayaran & resit` disatukan, `Kadar elaun` dilipat dalam `<details>`, `Maklumat akademi` terisi automatik, Parent Portal kekal utuh & baca sahaja.
 - [x] Betulkan bug tersekat & rosak: `PortalErrorBoundary` elak skrin putih, kawalan `month`/`Tarikh kelas`/`Jam` kosong (tiada `RangeError`), `parseJson()` selamat dalam `mutate()`, pembersihan `pendingMove`/`sessionBlock` bila gagal, reset `extraOk` bila tukar murid, dan pengindeksan `Map`/`useMemo` (carian invois, `SessionEditor`, `ReadingRecord`, `tutorsScreen`, `buildReport` ikut tab).
 - [x] Kadar **Fardhu Ain Dewasa** (30 minit): Yuran **RM20** (`2000`), Elaun **RM18** (`1800`) dalam `src/lib/core.ts` dan **Migrasi 55** (`supabase/migrations/202612010055_fardhu_ain_dewasa_rates.sql`, `setup-all.sql` = 55 migrasi), serta tapisan kadar yuran aktif dalam `financeScreen()`.
-- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `build` (Next.js), `test:pages` **116/116** (desktop & mobile), dan semakan visual 7 tangkapan skrin (`overflow: false`). Dipush untuk deploy GitHub Pages; Migrasi 55 perlu dijalankan di Supabase SQL Editor.
+- [x] Bukti setempat & deploy: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `build` (Next.js), `test:pages` **116/116** (desktop & mobile), 7 tangkapan skrin (`overflow: false`). Commit `c926516`, AQR checks `#46612865600` & Pages `#46613316923` **success**, portal sebenar HTTP 200 (`index-Dppk65IY.js` / `index-ChIMNMV_.css`), Migrasi 55 dipasang di Supabase (1 Dis, "Success").
 
 Bacaan al-Quran (15 Okt): surah + muka surat wajib, ayat + juzuk pilihan — dideploy (`279651c`, Pages #38746070030 success).
 
