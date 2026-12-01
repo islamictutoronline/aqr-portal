@@ -91,7 +91,13 @@ function Root() {
     [otpSent, setOtpSent] = useState(false),
     [busy, setBusy] = useState(false),
     // Lalai: kekal log masuk (iPad/telefon sendiri); peranti kongsi boleh membuang tanda.
-    [trusted, setTrusted] = useState(localStorage.getItem('aqr.trusted') !== 'no'),
+    [trusted, setTrusted] = useState(() => {
+      try {
+        return localStorage.getItem('aqr.trusted') !== 'no';
+      } catch {
+        return false;
+      }
+    }),
     [authTab, setAuthTab] = useState<'login' | 'register'>('login'),
     [signed, setSigned] = useState(false),
     // Pemuatan akaun gagal kerana sambungan/sesi (bukan akaun baharu): tawarkan Cuba semula.
@@ -200,15 +206,18 @@ function Root() {
           }
         }
       } catch (e) {
-        // Muat semula latar yang gagal (contoh: rangkaian terputus seketika) mengekalkan data sedia ada.
-        const hasCache = Boolean(pendingUser && readTabCache(pendingUser));
-        if (alive && !background && !hasCache && gen === generation) {
+        if (e instanceof AccessPending && alive && gen === generation) {
+          clearTabCache();
           setLoaded(null);
-          const text = e instanceof Error ? e.message : 'Akses gagal';
-          if (e instanceof AccessPending) {
-            setFailed('');
-            setMessage(text);
-          } else setFailed(text);
+          setFailed('');
+          setMessage(e.message || 'Akaun belum diluluskan atau anak belum dipautkan.');
+        } else {
+          // Muat semula latar yang gagal (contoh: rangkaian terputus seketika) mengekalkan data sedia ada.
+          const hasCache = Boolean(pendingUser && readTabCache(pendingUser));
+          if (alive && !background && !hasCache && gen === generation) {
+            setLoaded(null);
+            setFailed(e instanceof Error ? e.message : 'Akses gagal');
+          }
         }
       } finally {
         if (alive) setLoading(false);
@@ -267,7 +276,11 @@ function Root() {
     }
     setBusy(true);
     try {
-      localStorage.setItem('aqr.trusted', trusted ? 'yes' : 'no');
+      try {
+        localStorage.setItem('aqr.trusted', trusted ? 'yes' : 'no');
+      } catch {
+        // Abaikan jika storan pelayar disekat.
+      }
       if (authTab === 'login') {
         const { error } = await db.auth.signInWithPassword({ email: cleanEmail, password });
         if (error) throw new Error('E-mel atau kata laluan salah.');
@@ -299,13 +312,18 @@ function Root() {
     e.preventDefault();
     setBusy(true);
     setMessage('');
-    const { error } = await db.auth.verifyOtp({
-      email: email.trim(),
-      token: token.trim(),
-      type: 'email',
-    });
-    setBusy(false);
-    if (error) setMessage('Kod OTP tidak sah atau telah tamat tempoh.');
+    try {
+      const { error } = await db.auth.verifyOtp({
+        email: email.trim(),
+        token: token.trim(),
+        type: 'email',
+      });
+      if (error) setMessage('Kod OTP tidak sah atau telah tamat tempoh.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Pengesahan OTP gagal. Cuba semula.');
+    } finally {
+      setBusy(false);
+    }
   }
   if (demo) {
     // ?demo=1&role=tutor membuka pratonton terus sebagai tutor (demo pembangunan sahaja).
@@ -407,17 +425,26 @@ function Root() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 setBusy(true);
-                const f = new FormData(e.currentTarget);
-                const r = await db.rpc('request_tutor', {
-                  academy_slug: f.get('academy'),
-                  applicant_name: f.get('name'),
-                });
-                setMessage(
-                  r.error
-                    ? r.error.message || 'Permohonan gagal. Cuba lagi atau hubungi admin.'
-                    : 'Permohonan direkod. Akses tutor menunggu kelulusan admin.',
-                );
-                setBusy(false);
+                try {
+                  const f = new FormData(e.currentTarget);
+                  const r = await db.rpc('request_tutor', {
+                    academy_slug: f.get('academy'),
+                    applicant_name: f.get('name'),
+                  });
+                  setMessage(
+                    r.error
+                      ? r.error.message || 'Permohonan gagal. Cuba lagi atau hubungi admin.'
+                      : 'Permohonan direkod. Akses tutor menunggu kelulusan admin.',
+                  );
+                } catch (err) {
+                  setMessage(
+                    err instanceof Error
+                      ? err.message
+                      : 'Permohonan gagal. Semak sambungan dan cuba semula.',
+                  );
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               <h2>Pendaftaran tutor</h2>

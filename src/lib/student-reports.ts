@@ -26,47 +26,82 @@ export type StudentSnapshot = {
   // Rumusan bebas tutor untuk bulan ini (pilihan).
   tutor_remark?: string | null;
 };
+const fontCache = new Map<string, Promise<Uint8Array>>();
+export function loadReportFont(file: 'report-latin.woff' | 'report-latin-bold.woff') {
+  let pending = fontCache.get(file);
+  if (!pending) {
+    pending = fetch(new URL(`fonts/${file}`, document.baseURI))
+      .then((r) => {
+        if (!r.ok) throw new Error(`Fon laporan tidak dapat dimuatkan (${file})`);
+        return r.arrayBuffer();
+      })
+      .then((buf) => new Uint8Array(buf))
+      .catch((err) => {
+        fontCache.delete(file);
+        throw err;
+      });
+    fontCache.set(file, pending);
+  }
+  return pending;
+}
 // Snapshot daripada data yang dimuatkan (skop RLS). Demo, dan rekod kelas tutor; laporan rasmi
 // yang dihantar kepada ibu bapa tetap dibina oleh pangkalan data (prepare_student_report).
 export function demoSnapshot(data: Dataset, student: Row, period: string): StudentSnapshot {
   const { start, end } = monthBounds(period);
-  const sessions = (data.class_sessions || []).filter(
-    (s) =>
+  const sessionById = new Map<unknown, Row>();
+  for (const s of data.class_sessions || []) {
+    if (
       String(s.starts_at) >= start &&
       String(s.starts_at) < end &&
-      !['cancelled', 'rescheduled'].includes(String(s.status)),
-  );
-  const get = (id: unknown) => sessions.find((s) => s.id === id);
+      !['cancelled', 'rescheduled'].includes(String(s.status))
+    ) {
+      sessionById.set(s.id, s);
+    }
+  }
+  const classById = new Map<unknown, Row>((data.classes || []).map((c) => [c.id, c]));
+  const attendance: StudentSnapshot['attendance'] = [];
+  for (const a of data.attendance || []) {
+    if (a.student_id !== student.id) continue;
+    const sess = sessionById.get(a.session_id);
+    if (!sess) continue;
+    attendance.push({
+      date: String(sess.starts_at),
+      class_name: String(classById.get(sess.class_id)?.name || ''),
+      status: String(a.status),
+      reading: (a.reading as Reading | null) ?? null,
+      topic: String(sess.topic || '') || null,
+    });
+  }
+  const feedback: StudentSnapshot['feedback'] = [];
+  for (const c of data.generated_parent_comments || []) {
+    if (c.student_id !== student.id || c.status !== 'published') continue;
+    const sess = sessionById.get(c.session_id);
+    if (!sess) continue;
+    feedback.push({ date: String(sess.starts_at), text: String(c.text) });
+  }
+  const progress: StudentSnapshot['progress'] = [];
+  for (const p of data.student_progress || []) {
+    if (p.student_id !== student.id || !p.published_at) continue;
+    const sess = sessionById.get(p.session_id);
+    if (!sess) continue;
+    progress.push({
+      date: String(sess.starts_at),
+      mastery: Number(p.mastery),
+      notes: String(p.parent_notes || ''),
+    });
+  }
   return {
     student_name: String(student.full_name),
     period,
-    attendance: (data.attendance || [])
-      .filter((a) => a.student_id === student.id && get(a.session_id))
-      .map((a) => ({
-        date: String(get(a.session_id)!.starts_at),
-        class_name: String(
-          data.classes.find((c) => c.id === get(a.session_id)!.class_id)?.name || '',
-        ),
-        status: String(a.status),
-        reading: (a.reading as Reading | null) ?? null,
-        topic: String(get(a.session_id)!.topic || '') || null,
-      })),
-    feedback: (data.generated_parent_comments || [])
-      .filter((c) => c.student_id === student.id && c.status === 'published' && get(c.session_id))
-      .map((c) => ({ date: String(get(c.session_id)!.starts_at), text: String(c.text) })),
+    attendance,
+    feedback,
     tutor_remark:
       String(
         (data.monthly_tutor_remarks || []).find(
           (r) => r.student_id === student.id && r.period === period,
         )?.remark ?? '',
       ) || null,
-    progress: (data.student_progress || [])
-      .filter((p) => p.student_id === student.id && p.published_at && get(p.session_id))
-      .map((p) => ({
-        date: String(get(p.session_id)!.starts_at),
-        mastery: Number(p.mastery),
-        notes: String(p.parent_notes || ''),
-      })),
+    progress,
   };
 }
 export function whatsappDraft(student: string, period: string, portal: string) {
@@ -146,16 +181,19 @@ export async function reportPdf(
   const fontkit = (await import('@pdf-lib/fontkit')).default;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  // Fon setempat sahaja; tiada sumber pihak ketiga dimuatkan bersama data laporan.
-  const load = async (file: string) =>
-    new Uint8Array(await (await fetch(new URL(`fonts/${file}`, document.baseURI))).arrayBuffer());
-  const regularBytes = fontBytes || (await load('report-latin.woff'));
+  // Fon setempat sahaja; dicache dalam memori supaya ZIP berbilang PDF tidak mengulangi fetch.
+  const [regularBytes, boldBytesLoaded, brandLoaded] = await Promise.all([
+    fontBytes ? Promise.resolve(fontBytes) : loadReportFont('report-latin.woff'),
+    boldBytes
+      ? Promise.resolve(boldBytes)
+      : fontBytes
+        ? Promise.resolve(fontBytes)
+        : loadReportFont('report-latin-bold.woff'),
+    brand ? Promise.resolve(brand) : fontBytes ? Promise.resolve({}) : loadBrandBytes(),
+  ]);
   const font = await doc.embedFont(regularBytes, { subset: true });
-  const bold = await doc.embedFont(
-    boldBytes || (fontBytes ? regularBytes : await load('report-latin-bold.woff')),
-    { subset: true },
-  );
-  const logos = await embedBrand(doc, brand ?? (fontBytes ? {} : await loadBrandBytes()));
+  const bold = await doc.embedFont(boldBytesLoaded, { subset: true });
+  const logos = await embedBrand(doc, brandLoaded);
   const C = {
     navy: rgb(0.071, 0.263, 0.239),
     gold: rgb(0.678, 0.58, 0.38),
@@ -555,18 +593,22 @@ export async function financialPdf(
   const fontkit = (await import('@pdf-lib/fontkit')).default;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  const load = async (file: string) =>
-    new Uint8Array(await (await fetch(new URL(`fonts/${file}`, document.baseURI))).arrayBuffer());
-  const regular = extra.fontBytes || (await load('report-latin.woff'));
+  const [regular, boldBytesLoaded, brandLoaded] = await Promise.all([
+    extra.fontBytes ? Promise.resolve(extra.fontBytes) : loadReportFont('report-latin.woff'),
+    extra.boldBytes
+      ? Promise.resolve(extra.boldBytes)
+      : extra.fontBytes
+        ? Promise.resolve(extra.fontBytes)
+        : loadReportFont('report-latin-bold.woff'),
+    extra.brand
+      ? Promise.resolve(extra.brand)
+      : extra.fontBytes
+        ? Promise.resolve({})
+        : loadBrandBytes(),
+  ]);
   const font = await doc.embedFont(regular, { subset: true });
-  const bold = await doc.embedFont(
-    extra.boldBytes || (extra.fontBytes ? regular : await load('report-latin-bold.woff')),
-    { subset: true },
-  );
-  const logos = await embedBrand(
-    doc,
-    extra.brand ?? (extra.fontBytes ? {} : await loadBrandBytes()),
-  );
+  const bold = await doc.embedFont(boldBytesLoaded, { subset: true });
+  const logos = await embedBrand(doc, brandLoaded);
   const C = {
     green: rgb(0.071, 0.263, 0.239),
     gold: rgb(0.678, 0.58, 0.38),

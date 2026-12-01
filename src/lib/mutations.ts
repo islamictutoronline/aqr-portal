@@ -394,16 +394,22 @@ export async function executeMutation(
     ]);
     if (students.error || approved.error) throw new Error('Senarai murid tidak dapat dibaca');
     const locked = new Set((approved.data ?? []).map((r) => r.student_id));
-    result = { data: null, error: null } as { data: unknown; error: unknown };
-    for (const st of students.data ?? []) {
-      if (locked.has(st.id)) continue;
-      result = await ctx.db.rpc('prepare_student_report', {
-        org: ctx.org,
-        student: st.id,
-        report_month: period,
-      });
-      if (result.error) break;
-    }
+    const targets = (students.data ?? []).filter((st) => !locked.has(st.id));
+    let failedResult: { data: unknown; error: unknown } | null = null;
+    let nextIdx = 0;
+    const workers = Array.from({ length: Math.min(5, targets.length) }, async () => {
+      while (nextIdx < targets.length && !failedResult) {
+        const st = targets[nextIdx++];
+        const r = await ctx.db.rpc('prepare_student_report', {
+          org: ctx.org,
+          student: st.id,
+          report_month: period,
+        });
+        if (r.error && !failedResult) failedResult = r;
+      }
+    });
+    await Promise.all(workers);
+    result = failedResult ?? ({ data: null, error: null } as { data: unknown; error: unknown });
     if (!result.error)
       result = await ctx.db.rpc('generate_session_invoices', {
         org: ctx.org,

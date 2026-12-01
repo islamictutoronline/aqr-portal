@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Dataset, Role, Row, dateLabel, fileName, monthLabel } from '@/lib/core';
 import { apiFetch, downloadBlob } from '@/lib/transport';
 import {
@@ -19,30 +19,110 @@ type Props = {
   studentId?: string;
   onData: (data: Dataset) => void;
 };
+async function runWithLimit<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
+  let next = 0;
+  let failed: unknown = null;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length && !failed) {
+        const item = items[next++];
+        try {
+          await worker(item);
+        } catch (err) {
+          if (!failed) failed = err;
+        }
+      }
+    }),
+  );
+  if (failed) throw failed;
+}
 export function MonthlyReports({ data, role, month, demo, studentId, onData }: Props) {
   const admin = ['owner', 'admin'].includes(role);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [preview, setPreview] = useState<Row | null>(null),
     [draft, setDraft] = useState('');
-  const reports = (data.monthly_student_reports || []).filter(
-    (r) =>
-      r.period === month &&
-      (!studentId || r.student_id === studentId) &&
-      (admin || r.status === 'approved'),
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreview(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [preview]);
+  const reports = useMemo(
+    () =>
+      (data.monthly_student_reports || []).filter(
+        (r) =>
+          r.period === month &&
+          (!studentId || r.student_id === studentId) &&
+          (admin || r.status === 'approved'),
+      ),
+    [data.monthly_student_reports, month, studentId, admin],
   );
+  const idx = useMemo(() => {
+    const studentNameById = new Map<unknown, string>(
+      (data.students || []).map((s) => [s.id, String(s.full_name || 'Murid')]),
+    );
+    const activeTutorByClass = new Map<unknown, string>();
+    for (const t of data.class_tutors || []) {
+      if (!t.ends_on && !activeTutorByClass.has(t.class_id)) {
+        activeTutorByClass.set(t.class_id, String(t.staff_id));
+      }
+    }
+    const tutorByStudent = new Map<unknown, string>();
+    for (const e of data.enrollments || []) {
+      if (e.status !== 'active' || tutorByStudent.has(e.student_id)) continue;
+      const tid = activeTutorByClass.get(e.class_id);
+      if (tid) tutorByStudent.set(e.student_id, tid);
+    }
+    const staffNameById = new Map<string, string>(
+      (data.staff_profiles || []).map((s) => [String(s.id), String(s.display_name || 'Tutor')]),
+    );
+    const activeGuardianById = new Map<unknown, Row>();
+    for (const g of data.guardians || []) {
+      if (g.active !== false) activeGuardianById.set(g.id, g);
+    }
+    const guardiansByStudent = new Map<unknown, Row[]>();
+    for (const l of data.student_guardians || []) {
+      const g = activeGuardianById.get(l.guardian_id);
+      if (!g) continue;
+      const list = guardiansByStudent.get(l.student_id);
+      if (list) list.push(g);
+      else guardiansByStudent.set(l.student_id, [g]);
+    }
+    const deliveryByKey = new Map<string, string>();
+    for (const d of data.report_deliveries || []) {
+      deliveryByKey.set(`${String(d.report_id)}\0${String(d.guardian_id)}`, String(d.status || ''));
+    }
+    return {
+      studentNameById,
+      tutorByStudent,
+      staffNameById,
+      guardiansByStudent,
+      deliveryByKey,
+    };
+  }, [
+    data.students,
+    data.class_tutors,
+    data.enrollments,
+    data.staff_profiles,
+    data.guardians,
+    data.student_guardians,
+    data.report_deliveries,
+  ]);
   async function save(operation: string, payload: Record<string, unknown>) {
     const response = await apiFetch('/api/mutate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operation, payload }),
     });
-    const j = await response.json();
-    if (!response.ok) throw new Error(j.error);
+    const j = (await response.json().catch(() => null)) as { error?: string } | null;
+    if (!response.ok) throw new Error(j?.error || 'Permintaan gagal disimpan.');
     return j;
   }
   async function refresh() {
-    const r = await apiFetch('/api/data');
+    const r = await apiFetch('/api/data', { cache: 'no-store' });
     if (!r.ok) throw new Error('Muat semula gagal');
     onData(await r.json());
   }
@@ -58,11 +138,10 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     }
   }
   async function prepare() {
-    const targets = data.students.filter(
-      (s) =>
-        s.status !== 'archived' &&
-        !reports.some((r) => r.student_id === s.id && r.status === 'approved'),
+    const approvedIds = new Set(
+      reports.filter((r) => r.status === 'approved').map((r) => r.student_id),
     );
+    const targets = data.students.filter((s) => s.status !== 'archived' && !approvedIds.has(s.id));
     if (demo) {
       const next = [...(data.monthly_student_reports || [])];
       targets.forEach((s) => {
@@ -80,8 +159,9 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
       onData({ ...data, monthly_student_reports: next });
     } else {
       try {
-        for (const s of targets)
+        await runWithLimit(targets, 5, async (s) => {
           await save('prepare_report', { student: s.id, report_month: month });
+        });
       } finally {
         await refresh();
       }
@@ -102,7 +182,9 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
       });
     else {
       try {
-        for (const r of list) await save('approve_report', { report: r.id });
+        await runWithLimit(list, 5, async (r) => {
+          await save('approve_report', { report: r.id });
+        });
       } finally {
         await refresh();
       }
@@ -151,16 +233,22 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
   const studentNameOf = (r: Row) => {
     const snap = r.snapshot as StudentSnapshot | null | undefined;
     if (snap?.student_name) return snap.student_name;
-    const st = (data.students || []).find((s) => s.id === r.student_id);
-    return String(st?.full_name || 'Murid');
+    return idx.studentNameById.get(r.student_id) || 'Murid';
+  };
+  const fetchSnapshot = async (r: Row): Promise<StudentSnapshot> => {
+    if (r.snapshot) return r.snapshot as StudentSnapshot;
+    const res = await apiFetch(`/api/report-snapshot?id=${encodeURIComponent(String(r.id))}`);
+    const body = (await res.json().catch(() => null)) as {
+      snapshot?: StudentSnapshot | null;
+      error?: string;
+    } | null;
+    if (!res.ok || !body?.snapshot)
+      throw new Error(body?.error || 'Kandungan laporan tidak dapat dimuatkan.');
+    return body.snapshot;
   };
   const ensureSnapshot = async (r: Row): Promise<StudentSnapshot> => {
     if (r.snapshot) return r.snapshot as StudentSnapshot;
-    const res = await apiFetch(`/api/report-snapshot?id=${encodeURIComponent(String(r.id))}`);
-    const body = (await res.json()) as { snapshot?: StudentSnapshot | null; error?: string };
-    if (!res.ok || !body.snapshot)
-      throw new Error(body.error || 'Kandungan laporan tidak dapat dimuatkan.');
-    const snap = body.snapshot;
+    const snap = await fetchSnapshot(r);
     onData({
       ...data,
       monthly_student_reports: (data.monthly_student_reports || []).map((x) =>
@@ -170,12 +258,19 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     return snap;
   };
   const hydrateReports = async (list: Row[]) => {
-    const out: Row[] = [];
-    for (const r of list) {
-      if (r.status !== 'approved' || r.snapshot) out.push(r);
-      else out.push({ ...r, snapshot: await ensureSnapshot(r) });
-    }
-    return out;
+    const missing = list.filter((r) => r.status === 'approved' && !r.snapshot);
+    if (!missing.length) return list;
+    const loaded = new Map<unknown, StudentSnapshot>();
+    await runWithLimit(missing, 4, async (r) => {
+      loaded.set(r.id, await fetchSnapshot(r));
+    });
+    onData({
+      ...data,
+      monthly_student_reports: (data.monthly_student_reports || []).map((x) =>
+        loaded.has(x.id) ? { ...x, snapshot: loaded.get(x.id) } : x,
+      ),
+    });
+    return list.map((r) => (loaded.has(r.id) ? { ...r, snapshot: loaded.get(r.id) } : r));
   };
   // Satu baris laporan murid (digunakan dalam kumpulan tutor untuk admin, atau grid untuk penjaga).
   const reportRow = (r: Row) => {
@@ -226,75 +321,71 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
         </div>
         {admin &&
           r.status === 'approved' &&
-          (data.student_guardians || [])
-            .filter((l) => l.student_id === r.student_id)
-            .map((l) => {
-              const g = data.guardians.find((g) => g.id === l.guardian_id && g.active !== false);
-              if (!g) return null;
-              const status =
-                (data.report_deliveries || []).find(
-                  (d) => d.report_id === r.id && d.guardian_id === g.id,
-                )?.status || '';
-              return (
-                <div className="delivery-row" key={g.id}>
-                  <p>{String(g.full_name)}</p>
-                  <button
+          (idx.guardiansByStudent.get(r.student_id) || []).map((g) => {
+            const status = idx.deliveryByKey.get(`${String(r.id)}\0${String(g.id)}`) || '';
+            return (
+              <div className="delivery-row" key={g.id}>
+                <p>{String(g.full_name)}</p>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setDraft(
+                      whatsappDraft(
+                        displayName,
+                        String(r.period),
+                        location.origin + location.pathname.split('/demo')[0],
+                      ),
+                    );
+                  }}
+                >
+                  Sediakan mesej WhatsApp
+                </button>
+                <label>
+                  Status manual
+                  <select
+                    aria-label={`Status penghantaran ${displayName} kepada ${g.full_name}`}
                     disabled={busy}
-                    onClick={() => {
-                      setDraft(
-                        whatsappDraft(
-                          displayName,
-                          String(r.period),
-                          location.origin + location.pathname.split('/demo')[0],
-                        ),
-                      );
-                    }}
+                    value={String(status)}
+                    onChange={(e) => void run(() => delivery(r, g, e.target.value))}
                   >
-                    Sediakan mesej WhatsApp
-                  </button>
-                  <label>
-                    Status manual
-                    <select
-                      aria-label={`Status penghantaran ${displayName} kepada ${g.full_name}`}
-                      disabled={busy}
-                      value={String(status)}
-                      onChange={(e) => void run(() => delivery(r, g, e.target.value))}
-                    >
-                      <option value="" disabled>
-                        Belum direkod
-                      </option>
-                      <option value="prepared">Disediakan</option>
-                      <option value="sent">Dihantar</option>
-                      <option value="acknowledged">Diterima penjaga</option>
-                      <option value="failed">Gagal dihantar</option>
-                    </select>
-                  </label>
-                  {status && <small>Catatan admin; bukan pengesahan automatik WhatsApp.</small>}
-                </div>
-              );
-            })}
+                    <option value="" disabled>
+                      Belum direkod
+                    </option>
+                    <option value="prepared">Disediakan</option>
+                    <option value="sent">Dihantar</option>
+                    <option value="acknowledged">Diterima penjaga</option>
+                    <option value="failed">Gagal dihantar</option>
+                  </select>
+                </label>
+                {status && <small>Catatan admin; bukan pengesahan automatik WhatsApp.</small>}
+              </div>
+            );
+          })}
       </article>
     );
   };
-  // Kumpulkan laporan mengikut tutor semasa murid (melalui pendaftaran aktif dan tugasan tutor).
-  const tutorOf = (studentId: unknown) => {
-    const classIds = (data.enrollments || [])
-      .filter((e) => e.student_id === studentId && e.status === 'active')
-      .map((e) => e.class_id);
-    const t = (data.class_tutors || []).find((x) => classIds.includes(x.class_id) && !x.ends_on);
-    return t ? String(t.staff_id) : '';
-  };
-  const groups = [...new Set(reports.map((r) => tutorOf(r.student_id)))]
-    .map((id) => ({
-      id: id || 'none',
-      name: id
-        ? String((data.staff_profiles || []).find((s) => s.id === id)?.display_name || 'Tutor')
-        : 'Tanpa tutor',
-      reports: reports
-        .filter((r) => tutorOf(r.student_id) === id)
-        .sort((x, y) => studentNameOf(x).localeCompare(studentNameOf(y))),
-    }))
-    .sort((x, y) => x.name.localeCompare(y.name));
+  // Kumpulkan laporan mengikut tutor semasa murid (O(N) melalui indeks).
+  const tutorOf = (studentId: unknown) => idx.tutorByStudent.get(studentId) || '';
+  const groups = useMemo(() => {
+    const byTutor = new Map<string, Row[]>();
+    for (const r of reports) {
+      const tid = idx.tutorByStudent.get(r.student_id) || '';
+      const list = byTutor.get(tid);
+      if (list) list.push(r);
+      else byTutor.set(tid, [r]);
+    }
+    const nameOf = (r: Row) =>
+      (r.snapshot as StudentSnapshot | null | undefined)?.student_name ||
+      idx.studentNameById.get(r.student_id) ||
+      'Murid';
+    return [...byTutor.entries()]
+      .map(([id, list]) => ({
+        id: id || 'none',
+        name: id ? idx.staffNameById.get(id) || 'Tutor' : 'Tanpa tutor',
+        reports: [...list].sort((x, y) => nameOf(x).localeCompare(nameOf(y))),
+      }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }, [reports, idx]);
   return (
     <section className="card monthly-reports">
       <div className="card-heading">
@@ -442,6 +533,9 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
           role="dialog"
           aria-modal="true"
           aria-label="Pratonton laporan"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreview(null);
+          }}
         >
           <div className="report-preview-body">
             <button onClick={() => setPreview(null)}>Tutup pratonton</button>
@@ -535,7 +629,7 @@ export function TutorApplications({
                         }),
                       });
                       if (!r.ok) throw new Error('Semakan gagal');
-                      const next = await apiFetch('/api/data');
+                      const next = await apiFetch('/api/data', { cache: 'no-store' });
                       if (!next.ok) throw new Error('Muat semula gagal');
                       onData(await next.json());
                     }

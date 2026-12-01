@@ -14,7 +14,8 @@ export function loadBrandBytes(): Promise<BrandBytes> {
         return undefined;
       }
     };
-    return { aqr: await get('aqr-mark.png'), ito: await get('ito-logo.png') };
+    const [aqr, ito] = await Promise.all([get('aqr-mark.png'), get('ito-logo.png')]);
+    return { aqr, ito };
   })();
   return cached;
 }

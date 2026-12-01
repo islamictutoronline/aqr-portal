@@ -2,7 +2,23 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Kemaskini skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026 (tiada migrasi)
+## Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (tiada migrasi)
+
+Permintaan pengguna: _"semak code sekali lagi, baiki jangan ada stuck dan bug- pastikan laju semua bahagian dan paparan"_.
+
+- **Elak tersekat & bug (`portal/client.ts`, `portal/main.tsx`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`, `src/components/app.tsx`)**:
+  - Tambah had masa `25 s` (`timedFetch` + `AbortController`) pada klien Supabase supaya skrin muat / butang tidak boleh tergantung selama-lamanya bila talian mudah alih terputus.
+  - Baiki ketidakpadanan `aqr.trusted` (`portal/client.ts` kini selari `!== 'no'` dengan `portal/main.tsx`) serta balut `localStorage`/`sessionStorage` dengan `try/catch` (selamat dalam mod peribadi Safari).
+  - Tambah `try/catch/finally { setBusy(false) }` pada `verifyOtpCode` dan borang `request_tutor`, serta semakan JSON selamat pada `generateFamilies`, `MonthlyReports.save`, `invite`, `uploadProof`, dan `passwordCard`.
+  - Apabila `bootstrapPortal` memulangkan `AccessPending`, cache tab dibersihkan terus (akaun dibatalkan/menunggu tidak tersekat pada data lama); semua muat semula `/api/data` dalam `staticTransport` kini menyegerakkan `aqr.portalCache.v1` secara automatik.
+  - Baiki bug PDF bulan lama di `GuardianDelivery` (kunci fail kini `${month}:${gid}`), tambah kunci `busy` + `Promise.all` pada `Tandakan dihantar`, baiki bug closure `data` lapuk dalam `MonthlyReports.hydrateReports`, tambah tutup `Escape`/klik latar pada pratonton laporan, dan lindungi butang `downloadPayslip` / `Payslip semua tutor (ZIP)` dengan `busy` + pengendalian ralat.
+- **Pecutan semua bahagian & paparan (`src/lib/mutations.ts`, `src/lib/student-reports.ts`, `src/lib/payslip.ts`, `src/lib/brand.ts`, `src/lib/reporting.ts`, `src/lib/delivery.ts`, `src/components/*`)**:
+  - Jalankan kelompok RPC secara selari terhad (`month_package` had 5, `generateFamilies` had 4, `MonthlyReports.prepare`/`approveMany`/`hydrateReports` had 4–5) — mengelak rantaian puluhan permintaan bersiri yang kelihatan tersekat.
+  - Cache fon PDF (`report-latin.woff`, `report-latin-bold.woff`) dalam memori serta muat fon + logo (`brand.ts`) secara selari (`Promise.all`) supaya janaan PDF & ZIP berganda jauh lebih pantas.
+  - Indeks O(1) (`Map`/`Set`) dan `useMemo`/`useDeferredValue` penuh merentas `reporting.ts` (`buildReport`, `feeRows`), `delivery.ts` (`familyBundles`, `familiesByTutor`, `familyMessage`), `student-reports.ts` (`demoSnapshot`), `payslip.ts`, `tutor-reports.tsx`, `monthly-reports.tsx`, `guardian-delivery.tsx`, dan `app.tsx` (`tutorsScreen`, `calendarScreen`, `financeScreen`, `allowanceScreen`, `reportsScreen`, `parentScreen`, `SessionEditor`).
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` **17/17** (`174/174`), `build:pages`, `test:pages` **116/116** (desktop & mudah alih).
+
+## Kemaskini skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026 (dideploy: commit f61b71f, Pages run 46640851532, aset index-oCG7UMK8.js; tiada migrasi)
 
 Permintaan pengguna: buang tab OTP pada paparan log masuk (dahulu gagal untuk akaun baharu kerana `shouldCreateUser: false`), tukar tab kedua kepada **Akaun baharu → OTP** (`shouldCreateUser: true`), dan buang nota kaki _"Hanya akaun berizin boleh melihat data. Log keluar selepas menggunakan peranti berkongsi."_
 

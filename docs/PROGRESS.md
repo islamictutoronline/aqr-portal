@@ -2,7 +2,13 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026:
+Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026:
+
+- [x] Anti-sekat & bug (`portal/client.ts`, `portal/main.tsx`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`, `src/components/app.tsx`): had masa `25 s` pada fetch Supabase, selarikan `aqr.trusted` + lindungi storan Safari, `try/catch/finally` pada `verifyOtpCode` & `request_tutor`, pembersihan cache pada `AccessPending` & segerakkan `aqr.portalCache.v1` pada setiap `/api/data`, kunci PDF `GuardianDelivery` ikut bulan (`${month}:${gid}`), kunci `busy` pada `Tandakan dihantar` & payslip/ZIP, baiki closure `hydrateReports`, serta `Escape`/klik luar pada pratonton laporan.
+- [x] Pecutan semua paparan & eksport (`src/lib/mutations.ts`, `src/lib/student-reports.ts`, `src/lib/payslip.ts`, `src/lib/brand.ts`, `src/lib/reporting.ts`, `src/lib/delivery.ts`, `src/components/*`): keserentakan terhad untuk `month_package`, `generateFamilies`, `prepare`, `approveMany`, `hydrateReports`; cache fon PDF + muat selari logo/fon; indeks O(1) `Map`/`Set` + `useMemo`/`useDeferredValue` pada semua skrin & laporan.
+- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` **17/17** (`174/174`), `build:pages`, `test:pages` **116/116**.
+
+Skrin log masuk: Log masuk (kata laluan) · Akaun baharu (OTP) & buang nota kaki — 1 Disember 2026 (dideploy: commit `f61b71f`, Pages `#46640851532`):
 
 - [x] `portal/main.tsx`, `src/app/globals.css`: 2 tab bersih **`Log masuk`** (e-mel + kata laluan) dan **`Akaun baharu`** (e-mel → kod OTP dengan `shouldCreateUser: true` + `verifyOtp`); buang teks nota kaki _"Hanya akaun berizin boleh melihat data…"_
 - [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**.

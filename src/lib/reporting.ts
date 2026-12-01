@@ -8,7 +8,6 @@ import {
   allowedReport,
   safeCell,
   monthBounds,
-  invoiceBalance,
   dateLabel,
   statusLabel,
   findRate,
@@ -204,6 +203,12 @@ export function feeRows(data: Dataset, month: string): FeeRow[] {
   const classes = index('classes');
   const programs = index('programs');
   const students = index('students');
+  const billingGuardianByStudent = new Map<unknown, string>();
+  for (const l of all('student_guardians')) {
+    if (l.is_billing_contact && !billingGuardianByStudent.has(l.student_id)) {
+      billingGuardianByStudent.set(l.student_id, String(l.guardian_id || ''));
+    }
+  }
   for (const a of all('attendance')) {
     if (!CHARGEABLE_ATTENDANCE.includes(String(a.status))) continue;
     const s = sessions.get(a.session_id);
@@ -232,12 +237,7 @@ export function feeRows(data: Dataset, month: string): FeeRow[] {
       sessions: 0,
       rate_sen: fee,
       total_sen: 0,
-      guardianId:
-        String(
-          all('student_guardians').find(
-            (l) => l.student_id === a.student_id && l.is_billing_contact,
-          )?.guardian_id || '',
-        ) || null,
+      guardianId: billingGuardianByStudent.get(a.student_id) || null,
     };
     row.sessions += 1;
     row.total_sen += row.rate_sen || 0;
@@ -255,63 +255,99 @@ export function buildReport(
 ): Report {
   if (!allowedReport(role, code)) throw new Error('Laporan tidak dibenarkan');
   const { start, end } = monthBounds(month);
+  const startMs = Date.parse(start);
+  const endMs = Date.parse(end);
   const all = (table: string) => data[table] ?? [];
+  const tableMaps: Record<string, Map<unknown, Row>> = {};
+  const byId = (table: string) =>
+    (tableMaps[table] ??= new Map(all(table).map((r) => [r.id, r] as [unknown, Row])));
   const find = (table: string, id: unknown, key: string) =>
-    String(all(table).find((r) => r.id === id)?.[key] ?? '—');
-  const sessions = all('class_sessions').filter(
-    (s) =>
-      new Date(String(s.starts_at)) >= new Date(start) &&
-      new Date(String(s.starts_at)) < new Date(end),
-  );
-  const inMonth = (r: Row) => sessions.some((s) => s.id === r.session_id);
+    String(byId(table).get(id)?.[key] ?? '—');
+  const sessions = all('class_sessions').filter((s) => {
+    const t = Date.parse(String(s.starts_at));
+    return t >= startMs && t < endMs;
+  });
+  const sessionById = new Map<unknown, Row>(sessions.map((s) => [s.id, s]));
+  const inMonth = (r: Row) => sessionById.has(r.session_id);
   let headers: string[] = [],
     rows: (string | number)[][] = [],
     total_sen = 0;
-  const option = (code: unknown) =>
-    code == null
-      ? '—'
-      : String(all('assessment_options').find((o) => o.code === code)?.label ?? code);
+  const optionMap = new Map<unknown, string>(
+    all('assessment_options').map((o) => [o.code, String(o.label)]),
+  );
+  const option = (code: unknown) => (code == null ? '—' : String(optionMap.get(code) ?? code));
   const sessionProgram = (s: Row) =>
-    all('programs').find(
-      (p) => p.id === all('classes').find((c) => c.id === s.class_id)?.program_id,
+    byId('programs').get(byId('classes').get(s.class_id)?.program_id);
+  const invoiceBalanceFast = () => {
+    const verified = new Set<unknown>(
+      all('payments')
+        .filter((p) => p.status === 'verified')
+        .map((p) => p.id),
     );
+    const paidByInvoice = new Map<unknown, number>();
+    for (const a of all('payment_allocations')) {
+      if (!verified.has(a.payment_id)) continue;
+      paidByInvoice.set(
+        a.invoice_id,
+        (paidByInvoice.get(a.invoice_id) || 0) + Number(a.amount_sen),
+      );
+    }
+    return (inv: Row) => {
+      const invoiced = Number(inv.total_sen || 0);
+      const paid = paidByInvoice.get(inv.id) || 0;
+      return { invoiced, paid, outstanding: Math.max(0, invoiced - paid) };
+    };
+  };
   if (code === 'monthly_teaching') {
     headers = ['Tarikh', 'Tutor', 'Murid', 'Program', 'Tempoh min', 'Kehadiran', 'Nota'];
+    const enrollmentsByClass = new Map<unknown, Row[]>();
+    for (const e of all('enrollments')) {
+      const list = enrollmentsByClass.get(e.class_id);
+      if (list) list.push(e);
+      else enrollmentsByClass.set(e.class_id, [e]);
+    }
+    const markByKey = new Map<string, Row>();
+    for (const a of all('attendance')) {
+      if (!sessionById.has(a.session_id)) continue;
+      markByKey.set(`${String(a.session_id)}\0${String(a.student_id)}`, a);
+    }
     // Hanya kelas yang dilaksanakan: slot jadual yang tidak direkod tidak dilaporkan (jadual fleksibel).
     rows = [...sessions]
       .filter((s) => s.status === 'completed')
       .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)))
-      .flatMap((s) =>
-        all('enrollments')
+      .flatMap((s) => {
+        const dayPrefix = String(s.starts_at).slice(0, 10);
+        const dur = (Date.parse(String(s.ends_at)) - Date.parse(String(s.starts_at))) / 60000;
+        const tutorName = find('staff_profiles', s.tutor_id, 'display_name');
+        const progName = String(sessionProgram(s)?.name ?? '—');
+        const dateStr = dateLabel(String(s.starts_at));
+        const topic = String(s.topic ?? '');
+        return (enrollmentsByClass.get(s.class_id) ?? [])
           .filter(
             (e) =>
-              e.class_id === s.class_id &&
               e.starts_on &&
-              String(e.starts_on) <= String(s.starts_at).slice(0, 10) &&
-              (!e.ends_on || String(e.ends_on) >= String(s.starts_at).slice(0, 10)),
+              String(e.starts_on) <= dayPrefix &&
+              (!e.ends_on || String(e.ends_on) >= dayPrefix),
           )
-          .map((e) => [
-            dateLabel(String(s.starts_at)),
-            find('staff_profiles', s.tutor_id, 'display_name'),
-            find('students', e.student_id, 'full_name'),
-            String(sessionProgram(s)?.name ?? '—'),
-            (new Date(String(s.ends_at)).getTime() - new Date(String(s.starts_at)).getTime()) /
-              60000,
-            (() => {
-              const mark = all('attendance').find(
-                (a) => a.session_id === s.id && a.student_id === e.student_id,
-              );
-              return mark ? statusLabel(mark.status) : '—';
-            })(),
-            String(s.topic ?? ''),
-          ]),
-      );
+          .map((e) => {
+            const mark = markByKey.get(`${String(s.id)}\0${String(e.student_id)}`);
+            return [
+              dateStr,
+              tutorName,
+              find('students', e.student_id, 'full_name'),
+              progName,
+              dur,
+              mark ? statusLabel(mark.status) : '—',
+              topic,
+            ];
+          });
+      });
   } else if (code === 'attendance') {
     headers = ['Tarikh', 'Murid', 'Program', 'Kehadiran', 'Catatan'];
     rows = all('attendance')
       .filter(inMonth)
       .map((a) => {
-        const s = sessions.find((s) => s.id === a.session_id)!;
+        const s = sessionById.get(a.session_id)!;
         return [
           dateLabel(String(s.starts_at)),
           find('students', a.student_id, 'full_name'),
@@ -335,9 +371,9 @@ export function buildReport(
       .filter(inMonth)
       .filter((c) => role !== 'guardian' || c.status === 'published')
       .map((c) => {
-        const a = c.selections as Record<string, unknown>;
+        const a = (c.selections || {}) as Record<string, unknown>;
         return [
-          dateLabel(String(sessions.find((s) => s.id === c.session_id)!.starts_at)),
+          dateLabel(String(sessionById.get(c.session_id)!.starts_at)),
           find('students', c.student_id, 'full_name'),
           a.topic ? String(a.topic) : skillCodes(a).map(option).join(', '),
           Array.isArray(a.masteries) && a.masteries.length > 1
@@ -361,18 +397,21 @@ export function buildReport(
       'Diluluskan',
       'Dibayar',
     ];
-    rows = [...new Set(sessions.map((s) => s.tutor_id))].map((t) => {
-      const ss = sessions.filter((s) => s.tutor_id === t);
-      return [
-        find('staff_profiles', t, 'display_name'),
-        ss.length,
-        ss.filter((s) => s.status === 'completed').length,
-        ss.filter((s) => s.review_status === 'reported').length,
-        ss.filter((s) => ['verified', 'approved', 'paid'].includes(String(s.review_status))).length,
-        ss.filter((s) => ['approved', 'paid'].includes(String(s.review_status))).length,
-        ss.filter((s) => s.review_status === 'paid').length,
-      ];
-    });
+    const byTutor = new Map<unknown, Row[]>();
+    for (const s of sessions) {
+      const list = byTutor.get(s.tutor_id);
+      if (list) list.push(s);
+      else byTutor.set(s.tutor_id, [s]);
+    }
+    rows = [...byTutor.entries()].map(([t, ss]) => [
+      find('staff_profiles', t, 'display_name'),
+      ss.length,
+      ss.filter((s) => s.status === 'completed').length,
+      ss.filter((s) => s.review_status === 'reported').length,
+      ss.filter((s) => ['verified', 'approved', 'paid'].includes(String(s.review_status))).length,
+      ss.filter((s) => ['approved', 'paid'].includes(String(s.review_status))).length,
+      ss.filter((s) => s.review_status === 'paid').length,
+    ]);
   } else if (code === 'tutor_allowance') {
     headers = [
       'Tarikh',
@@ -397,10 +436,13 @@ export function buildReport(
     });
   } else if (code === 'tutor_payout') {
     headers = ['Tutor', 'Bulan', 'Jenis', 'Amaun (sen)', 'Rujukan', 'Tarikh'];
+    const monthBatches = new Set<unknown>(
+      all('tutor_payout_batches')
+        .filter((b) => b.period === month)
+        .map((b) => b.id),
+    );
     rows = all('tutor_payouts')
-      .filter((p) =>
-        all('tutor_payout_batches').some((b) => b.id === p.batch_id && b.period === month),
-      )
+      .filter((p) => monthBatches.has(p.batch_id))
       .map((p) => {
         total_sen += Number(p.amount_sen);
         return [
@@ -412,13 +454,11 @@ export function buildReport(
           dateLabel(String(p.paid_at)),
         ];
       });
-    for (const adjustment of all('tutor_adjustments').filter(
-      (a) =>
-        a.checker_id &&
-        a.paid_at &&
-        new Date(String(a.paid_at)) >= new Date(start) &&
-        new Date(String(a.paid_at)) < new Date(end),
-    )) {
+    for (const adjustment of all('tutor_adjustments').filter((a) => {
+      if (!a.checker_id || !a.paid_at) return false;
+      const t = Date.parse(String(a.paid_at));
+      return t >= startMs && t < endMs;
+    })) {
       total_sen += Number(adjustment.amount_sen);
       rows.push([
         find('staff_profiles', adjustment.tutor_id, 'display_name'),
@@ -440,10 +480,11 @@ export function buildReport(
       'Tarikh akhir',
       'Status',
     ];
+    const balanceOf = invoiceBalanceFast();
     rows = all('invoices')
       .filter((i) => i.period === month && !['draft', 'void'].includes(String(i.status)))
       .map((i) => {
-        const b = invoiceBalance(i, all('payments'), all('payment_allocations'));
+        const b = balanceOf(i);
         total_sen += b.outstanding;
         return [
           String(i.number),
@@ -465,12 +506,17 @@ export function buildReport(
       'Diperuntukkan (sen)',
       'Kredit belum diperuntukkan (sen)',
     ];
+    const allocByPayment = new Map<unknown, number>();
+    for (const a of all('payment_allocations')) {
+      allocByPayment.set(
+        a.payment_id,
+        (allocByPayment.get(a.payment_id) || 0) + Number(a.amount_sen),
+      );
+    }
     rows = all('payments')
       .filter((p) => p.status === 'verified' && String(p.paid_on).startsWith(month))
       .map((p) => {
-        const allocated = all('payment_allocations')
-          .filter((a) => a.payment_id === p.id)
-          .reduce((n, a) => n + Number(a.amount_sen), 0);
+        const allocated = allocByPayment.get(p.id) || 0;
         total_sen += Number(p.amount_sen);
         return [
           dateLabel(String(p.paid_on)),
@@ -486,19 +532,13 @@ export function buildReport(
     const inv = all('invoices').filter(
       (i) => i.period === month && !['draft', 'void'].includes(String(i.status)),
     );
+    const balanceOf = invoiceBalanceFast();
     rows = [
       ['Murid aktif', all('students').filter((s) => s.status === 'active').length, 'murid'],
       ['Kelas aktif', all('classes').filter((c) => c.active).length, 'kelas'],
       ['Sesi dilaksana', sessions.filter((s) => s.status === 'completed').length, 'sesi'],
       ['Jumlah dibilkan', inv.reduce((n, i) => n + Number(i.total_sen), 0), 'sen'],
-      [
-        'Baki belum bayar',
-        inv.reduce(
-          (n, i) => n + invoiceBalance(i, all('payments'), all('payment_allocations')).outstanding,
-          0,
-        ),
-        'sen',
-      ],
+      ['Baki belum bayar', inv.reduce((n, i) => n + balanceOf(i).outstanding, 0), 'sen'],
     ];
   }
   return {

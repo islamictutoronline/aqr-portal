@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import {
   Download,
   FileArchive,
@@ -61,13 +61,30 @@ export function GuardianDelivery({
   busy: saving,
 }: Props) {
   const families = useMemo(() => familyBundles(data, month), [data, month]);
-  // Satu PDF gabungan setiap keluarga: laporan semua anak diikuti invois.
+  // Satu PDF gabungan setiap keluarga: dikunci ikut bulan supaya pertukaran bulan tidak guna PDF lama.
   const [files, setFiles] = useState<Record<string, File>>({});
+  const fileKey = (gid: string) => `${month}:${gid}`;
   const [busy, setBusy] = useState(''),
     [message, setMessage] = useState(''),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState<'all' | 'ready' | 'missing' | 'sent'>('all');
+  const deferredQuery = useDeferredValue(query);
   const shareable = useMemo(canShareFiles, []);
+  const outstandingByInvoice = useMemo(() => {
+    const verified = new Set<unknown>(
+      (data.payments || []).filter((p) => p.status === 'verified').map((p) => p.id),
+    );
+    const paid = new Map<unknown, number>();
+    for (const a of data.payment_allocations || []) {
+      if (!verified.has(a.payment_id)) continue;
+      paid.set(a.invoice_id, (paid.get(a.invoice_id) || 0) + Number(a.amount_sen));
+    }
+    const map = new Map<unknown, number>();
+    for (const i of data.invoices || []) {
+      map.set(i.id, Math.max(0, Number(i.total_sen || 0) - (paid.get(i.id) || 0)));
+    }
+    return map;
+  }, [data.invoices, data.payments, data.payment_allocations]);
 
   // Bina PDF gabungan satu keluarga daripada data dipilih (data terkini selepas penjanaan).
   async function build(f: Family, source: Dataset = data) {
@@ -77,6 +94,7 @@ export function GuardianDelivery({
       let snap = r.snapshot as StudentSnapshot | null | undefined;
       if (!snap) {
         const res = await apiFetch(`/api/report-snapshot?id=${encodeURIComponent(String(r.id))}`);
+        if (!res.ok) throw new Error('Kandungan laporan tidak dapat dimuatkan.');
         const body = (await res.json()) as { snapshot?: StudentSnapshot | null };
         snap = body.snapshot ?? null;
       }
@@ -96,7 +114,7 @@ export function GuardianDelivery({
     setMessage('');
     try {
       const file = await build(f);
-      setFiles((x) => ({ ...x, [gid]: file }));
+      setFiles((x) => ({ ...x, [fileKey(gid)]: file }));
     } catch {
       setMessage('PDF gagal disediakan. Cuba lagi.');
     } finally {
@@ -113,10 +131,11 @@ export function GuardianDelivery({
       const next = await onGenerateFamilies(ids);
       if (!next) throw new Error('Penjanaan laporan + invois gagal. Semak makluman di atas.');
       const fresh = familyBundles(next, month);
+      const freshById = new Map(fresh.map((x) => [x.guardian.id, x]));
       const built: Record<string, File> = {};
       for (const f of list) {
-        const nf = fresh.find((x) => x.guardian.id === f.guardian.id);
-        if (nf) built[String(f.guardian.id)] = await build(nf, next);
+        const nf = freshById.get(f.guardian.id);
+        if (nf) built[fileKey(String(f.guardian.id))] = await build(nf, next);
       }
       setFiles((x) => ({ ...x, ...built }));
       setMessage(
@@ -143,7 +162,8 @@ export function GuardianDelivery({
       const built: Record<string, File> = {};
       for (const f of ready) {
         const gid = String(f.guardian.id);
-        const file = files[gid] || (built[gid] = await build(f));
+        const fk = fileKey(gid);
+        const file = files[fk] || (built[fk] = await build(f));
         let entry = file.name;
         for (let n = 2; used.has(entry); n++) entry = file.name.replace(/\.pdf$/, ` (${n}).pdf`);
         used.add(entry);
@@ -163,51 +183,61 @@ export function GuardianDelivery({
   }
 
   async function markSent(f: Family) {
-    const approved = f.reports.filter((r) => r.status === 'approved');
-    if (demo) {
-      const others = (data.report_deliveries || []).filter(
-        (d) => !(approved.some((r) => r.id === d.report_id) && d.guardian_id === f.guardian.id),
-      );
-      onData({
-        ...data,
-        report_deliveries: [
-          ...others,
-          ...approved.map((r) => ({
-            id: `delivery-${String(r.id)}`,
-            report_id: r.id,
-            guardian_id: f.guardian.id,
-            status: 'sent',
-            updated_at: new Date().toISOString(),
-          })),
-        ],
-      });
-      return;
-    }
-    for (const r of approved) {
-      const res = await apiFetch('/api/mutate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          operation: 'report_delivery',
-          payload: { report: r.id, guardian: f.guardian.id, delivery_status: 'sent' },
+    const gid = String(f.guardian.id);
+    setBusy(`sent-${gid}`);
+    try {
+      const approved = f.reports.filter((r) => r.status === 'approved');
+      if (demo) {
+        const others = (data.report_deliveries || []).filter(
+          (d) => !(approved.some((r) => r.id === d.report_id) && d.guardian_id === f.guardian.id),
+        );
+        onData({
+          ...data,
+          report_deliveries: [
+            ...others,
+            ...approved.map((r) => ({
+              id: `delivery-${String(r.id)}`,
+              report_id: r.id,
+              guardian_id: f.guardian.id,
+              status: 'sent',
+              updated_at: new Date().toISOString(),
+            })),
+          ],
+        });
+        return;
+      }
+      await Promise.all(
+        approved.map(async (r) => {
+          const res = await apiFetch('/api/mutate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              operation: 'report_delivery',
+              payload: { report: r.id, guardian: f.guardian.id, delivery_status: 'sent' },
+            }),
+          });
+          if (!res.ok) throw new Error('Status penghantaran tidak dapat disimpan');
         }),
-      });
-      if (!res.ok) throw new Error('Status penghantaran tidak dapat disimpan');
+      );
+      const refresh = await apiFetch('/api/data', { cache: 'no-store' });
+      if (refresh.ok) onData(await refresh.json());
+    } finally {
+      setBusy('');
     }
-    const refresh = await apiFetch('/api/data', { cache: 'no-store' });
-    if (refresh.ok) onData(await refresh.json());
   }
 
   const download = (f: Family) => {
-    const file = files[String(f.guardian.id)];
+    const file = files[fileKey(String(f.guardian.id))];
     if (file) downloadBlob(file, file.name);
   };
+  const messageFor = (f: Family) =>
+    familyMessage(f, month, data, f.invoice ? outstandingByInvoice.get(f.invoice.id) : undefined);
   // Telefon: kongsi PDF terus ke WhatsApp (dipanggil terus daripada klik supaya dibenarkan pelayar).
   function share(f: Family) {
-    const file = files[String(f.guardian.id)];
+    const file = files[fileKey(String(f.guardian.id))];
     if (!file) return;
     navigator
-      .share({ files: [file], text: familyMessage(f, month, data), title: file.name })
+      .share({ files: [file], text: messageFor(f), title: file.name })
       .then(() => markSent(f))
       .then(() => setMessage(`Dihantar kepada ${String(f.guardian.full_name)}.`))
       .catch((e: unknown) => {
@@ -217,27 +247,37 @@ export function GuardianDelivery({
   }
   // Komputer: buka sembang WhatsApp penjaga dengan mesej siap ditulis; lampirkan PDF yang dimuat turun.
   function openChat(f: Family) {
-    window.open(whatsappUrl(f.guardian.phone, familyMessage(f, month, data)), '_blank', 'noopener');
+    window.open(whatsappUrl(f.guardian.phone, messageFor(f)), '_blank', 'noopener');
     setMessage(
       `WhatsApp ${String(f.guardian.full_name)} dibuka. Lampirkan PDF yang dimuat turun, kemudian tekan "Tandakan dihantar".`,
     );
   }
 
   const stateOf = (f: Family) => (f.sent ? 'sent' : f.missing.length ? 'missing' : 'ready');
-  const counts = {
-    all: families.length,
-    ready: families.filter((f) => stateOf(f) === 'ready').length,
-    missing: families.filter((f) => stateOf(f) === 'missing').length,
-    sent: families.filter((f) => stateOf(f) === 'sent').length,
-  };
-  const visibleFamilies = families.filter(
-    (f) => familyMatches(f, query) && (filter === 'all' || stateOf(f) === filter),
+  const counts = useMemo(
+    () => ({
+      all: families.length,
+      ready: families.filter((f) => stateOf(f) === 'ready').length,
+      missing: families.filter((f) => stateOf(f) === 'missing').length,
+      sent: families.filter((f) => stateOf(f) === 'sent').length,
+    }),
+    [families],
   );
-  const groups = familiesByTutor(data, visibleFamilies);
+  const visibleFamilies = useMemo(
+    () =>
+      families.filter(
+        (f) => familyMatches(f, deferredQuery) && (filter === 'all' || stateOf(f) === filter),
+      ),
+    [families, deferredQuery, filter],
+  );
+  const groups = useMemo(() => familiesByTutor(data, visibleFamilies), [data, visibleFamilies]);
   // Tindakan kumpulan meliputi semua keluarga tutor itu, walaupun carian/tapisan sedang aktif.
-  const tutorFamilies = useMemo(() => familiesByTutor(data, families), [data, families]);
-  const familiesOf = (id: string) => tutorFamilies.find((x) => x.id === id)?.families || [];
-  const searching = !!query.trim() || filter !== 'all';
+  const tutorFamiliesMap = useMemo(
+    () => new Map(familiesByTutor(data, families).map((x) => [x.id, x.families])),
+    [data, families],
+  );
+  const familiesOf = (id: string) => tutorFamiliesMap.get(id) || [];
+  const searching = !!deferredQuery.trim() || filter !== 'all';
   const statusTag = {
     ready: ['ready', 'Sedia dihantar'],
     missing: ['neutral', 'Belum lengkap'],
@@ -247,7 +287,7 @@ export function GuardianDelivery({
   // Satu baris ringkas setiap keluarga: penjaga, tag dokumen, status dan tindakan.
   const familyRow = (f: Family) => {
     const gid = String(f.guardian.id);
-    const prepared = files[gid];
+    const prepared = files[fileKey(gid)];
     const complete = !f.missing.length;
     const [tone, label] = statusTag[stateOf(f)];
     return (
@@ -257,7 +297,7 @@ export function GuardianDelivery({
           {f.guardian.phone ? (
             <a
               className="wa-link"
-              href={whatsappUrl(f.guardian.phone, familyMessage(f, month, data))}
+              href={whatsappUrl(f.guardian.phone, messageFor(f))}
               target="_blank"
               rel="noreferrer"
               title="Buka WhatsApp dengan mesej siap ditulis"

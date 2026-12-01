@@ -5,21 +5,68 @@ import { executeMutation } from '../src/lib/mutations';
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 export const configured = Boolean(url && key);
-// Session storage for shared devices; explicit opt-in local storage for trusted devices.
+export const TAB_CACHE_KEY = 'aqr.portalCache.v1';
+const REQUEST_TIMEOUT_MS = 25_000;
+function isTrustedDevice(): boolean {
+  try {
+    return localStorage.getItem('aqr.trusted') !== 'no';
+  } catch {
+    return false;
+  }
+}
+// Had masa permintaan rangkaian supaya skrin/butang tidak tersekat selama-lamanya apabila talian tergantung.
+const timedFetch: typeof fetch = async (input, init) => {
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted && !callerSignal?.aborted) {
+      throw new Error('Sambungan ke pelayan terlalu lambat (tamat masa). Cuba semula.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+};
+// Session storage for shared devices; persistent local storage for trusted devices (default).
 const storage = {
-  getItem: (k: string) =>
-    localStorage.getItem('aqr.trusted') === 'yes'
-      ? localStorage.getItem(k)
-      : sessionStorage.getItem(k),
+  getItem: (k: string) => {
+    try {
+      return isTrustedDevice() ? localStorage.getItem(k) : sessionStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
   setItem: (k: string, v: string) => {
-    (localStorage.getItem('aqr.trusted') === 'yes' ? localStorage : sessionStorage).setItem(k, v);
+    try {
+      (isTrustedDevice() ? localStorage : sessionStorage).setItem(k, v);
+    } catch {
+      // Abaikan jika storan pelayar disekat (mod peribadi Safari).
+    }
   },
   removeItem: (k: string) => {
-    localStorage.removeItem(k);
-    sessionStorage.removeItem(k);
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      // Abaikan.
+    }
+    try {
+      sessionStorage.removeItem(k);
+    } catch {
+      // Abaikan.
+    }
   },
 };
 export const db = createClient(url || 'https://unconfigured.supabase.co', key || 'unconfigured', {
+  global: { fetch: timedFetch },
   auth: {
     storage,
     persistSession: true,
@@ -208,7 +255,7 @@ export async function staticTransport(input: string, init?: RequestInit) {
     if (path === '/api/logout') {
       clearContextCache();
       try {
-        sessionStorage.removeItem('aqr.portalCache.v1');
+        sessionStorage.removeItem(TAB_CACHE_KEY);
       } catch {
         // Abaikan jika storan disekat.
       }
@@ -217,7 +264,19 @@ export async function staticTransport(input: string, init?: RequestInit) {
       return Response.json({ saved: true });
     }
     const ctx = await getContext();
-    if (path === '/api/data') return Response.json(await loadData(ctx));
+    if (path === '/api/data') {
+      const fresh = await loadData(ctx);
+      try {
+        const rawCache = sessionStorage.getItem(TAB_CACHE_KEY);
+        if (rawCache) {
+          const parsed = JSON.parse(rawCache) as Record<string, unknown>;
+          sessionStorage.setItem(TAB_CACHE_KEY, JSON.stringify({ ...parsed, data: fresh }));
+        }
+      } catch {
+        // Abaikan jika storan tab penuh atau disekat.
+      }
+      return Response.json(fresh);
+    }
     if (path === '/api/report-snapshot') {
       const id = new URL(input, window.location.origin).searchParams.get('id');
       if (!id) throw new Error('ID laporan diperlukan.');

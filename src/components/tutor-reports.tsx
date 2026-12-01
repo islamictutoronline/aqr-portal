@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Download, FileText, PenLine } from 'lucide-react';
 import { Dataset, Row, fileName, monthLabel } from '@/lib/core';
 import { downloadBlob } from '@/lib/transport';
@@ -20,10 +20,17 @@ export function TutorClassReports({
 }) {
   const [busy, setBusy] = useState(''),
     [message, setMessage] = useState('');
-  const students = (data.students || [])
-    .filter((s) => s.status !== 'archived')
-    .sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
-  const snapshots = students.map((s) => demoSnapshot(data, s, month));
+  const students = useMemo(
+    () =>
+      (data.students || [])
+        .filter((s) => s.status !== 'archived')
+        .sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))),
+    [data.students],
+  );
+  const snapshots = useMemo(
+    () => students.map((s) => demoSnapshot(data, s, month)),
+    [data, students, month],
+  );
   async function run(key: string, action: () => Promise<void>) {
     setBusy(key);
     setMessage('');

@@ -778,6 +778,7 @@ export function App({
   const [reviewClass, setReviewClass] = useState('');
   const [allowanceTab, setAllowanceTab] = useState('all');
   const [invoiceQuery, setInvoiceQuery] = useState('');
+  const deferredInvoiceQuery = useDeferredValue(invoiceQuery);
   const [payDate, setPayDate] = useState(() =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date()),
   );
@@ -839,6 +840,7 @@ export function App({
   }, [demo, initialRole, staffId]);
   const [reportCode, setReportCode] = useState<ReportCode>('monthly_teaching');
   const [reportQuery, setReportQuery] = useState('');
+  const deferredReportQuery = useDeferredValue(reportQuery);
   const academic = ['owner', 'admin'].includes(role);
   const finance = ['owner', 'admin'].includes(role);
   const activeGuardian = guardianId || 'guardian-0';
@@ -860,15 +862,41 @@ export function App({
   const rel = useMemo(() => {
     const today = klDay(new Date());
     const enrollmentsByStudent = new Map<unknown, Row[]>();
+    const activeEnrollmentsByClass = new Map<unknown, Row[]>();
     for (const e of visible.enrollments || []) {
       if (e.status !== 'active') continue;
-      const list = enrollmentsByStudent.get(e.student_id);
-      if (list) list.push(e);
+      const bySt = enrollmentsByStudent.get(e.student_id);
+      if (bySt) bySt.push(e);
       else enrollmentsByStudent.set(e.student_id, [e]);
+      const byCls = activeEnrollmentsByClass.get(e.class_id);
+      if (byCls) byCls.push(e);
+      else activeEnrollmentsByClass.set(e.class_id, [e]);
     }
     const activeTutorByClass = new Map<unknown, Row>();
+    const activeClassIdsByTutor = new Map<unknown, unknown[]>();
+    const staffNameById = new Map<unknown, string>(
+      (visible.staff_profiles || []).map((t) => [t.id, String(t.display_name || '—')]),
+    );
+    const tutorsByClassNames = new Map<unknown, string[]>();
     for (const t of visible.class_tutors || []) {
-      if (!t.ends_on && !activeTutorByClass.has(t.class_id)) activeTutorByClass.set(t.class_id, t);
+      if (t.ends_on) continue;
+      if (!activeTutorByClass.has(t.class_id)) activeTutorByClass.set(t.class_id, t);
+      const tClasses = activeClassIdsByTutor.get(t.staff_id);
+      if (tClasses) tClasses.push(t.class_id);
+      else activeClassIdsByTutor.set(t.staff_id, [t.class_id]);
+      const names = tutorsByClassNames.get(t.class_id);
+      const tName = staffNameById.get(t.staff_id) || '—';
+      if (names) names.push(tName);
+      else tutorsByClassNames.set(t.class_id, [tName]);
+    }
+    const tutorsByStudent = new Map<unknown, string[]>();
+    for (const [sid, list] of enrollmentsByStudent) {
+      const names: string[] = [];
+      for (const e of list) {
+        const ts = tutorsByClassNames.get(e.class_id);
+        if (ts?.length) names.push(...ts);
+      }
+      if (names.length) tutorsByStudent.set(sid, names);
     }
     const activeSchedulesByClass = new Map<unknown, Row[]>();
     for (const r of visible.class_schedules || []) {
@@ -887,7 +915,11 @@ export function App({
     const studentsById = new Map<unknown, Row>((visible.students || []).map((s) => [s.id, s]));
     const billingGuardianByStudent = new Map<unknown, unknown>();
     const billingKidsByGuardian = new Map<unknown, Row[]>();
+    const allStudentIdsByGuardian = new Map<unknown, unknown[]>();
     for (const l of visible.student_guardians || []) {
+      const linked = allStudentIdsByGuardian.get(l.guardian_id);
+      if (linked) linked.push(l.student_id);
+      else allStudentIdsByGuardian.set(l.guardian_id, [l.student_id]);
       if (!l.is_billing_contact) continue;
       if (!billingGuardianByStudent.has(l.student_id))
         billingGuardianByStudent.set(l.student_id, l.guardian_id);
@@ -900,6 +932,13 @@ export function App({
     }
     for (const list of billingKidsByGuardian.values()) {
       list.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
+    }
+    const itemsByInvoice = new Map<unknown, unknown[]>();
+    for (const x of visible.invoice_items || []) {
+      if (!x.student_id) continue;
+      const list = itemsByInvoice.get(x.invoice_id);
+      if (list) list.push(x.student_id);
+      else itemsByInvoice.set(x.invoice_id, [x.student_id]);
     }
     const verifiedPayIds = new Set<unknown>(
       (visible.payments || []).filter((p) => p.status === 'verified').map((p) => p.id),
@@ -925,13 +964,65 @@ export function App({
         outstanding: Math.max(0, invoiced - paid),
       });
     }
+    const attendanceBySession = new Map<unknown, Row[]>();
+    for (const a of visible.attendance || []) {
+      const list = attendanceBySession.get(a.session_id);
+      if (list) list.push(a);
+      else attendanceBySession.set(a.session_id, [a]);
+    }
+    const commentBySession = new Map<unknown, string>();
+    for (const c of visible.generated_parent_comments || []) {
+      if (c.status !== 'retracted' && !commentBySession.has(c.session_id)) {
+        commentBySession.set(c.session_id, String(c.text || '—'));
+      }
+    }
+    const latestFrom = (rows: Row[], keyField: 'class_id' | 'staff_id') => {
+      const map = new Map<unknown, Row>();
+      for (const r of rows) {
+        const eff = String(r.effective_from || '');
+        if (eff > today) continue;
+        const key = r[keyField];
+        const cur = map.get(key);
+        if (
+          !cur ||
+          eff > String(cur.effective_from || '') ||
+          (eff === String(cur.effective_from || '') &&
+            String(r.created_at || '') > String(cur.created_at || ''))
+        ) {
+          map.set(key, r);
+        }
+      }
+      return map;
+    };
+    const latestClassRateByClass = latestFrom(visible.class_rate_overrides || [], 'class_id');
+    const latestTutorRateByTutor = latestFrom(visible.tutor_rate_overrides || [], 'staff_id');
+    const tutorPaymentsByKey = new Map<string, Row[]>();
+    for (const p of visible.tutor_month_payments || []) {
+      const key = `${String(p.staff_id)}\0${String(p.period)}`;
+      const list = tutorPaymentsByKey.get(key);
+      if (list) list.push(p);
+      else tutorPaymentsByKey.set(key, [p]);
+    }
+    for (const list of tutorPaymentsByKey.values()) {
+      list.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    }
     return {
       enrollmentsByStudent,
+      activeEnrollmentsByClass,
       activeTutorByClass,
+      activeClassIdsByTutor,
+      tutorsByStudent,
       activeSchedulesByClass,
       billingGuardianByStudent,
       billingKidsByGuardian,
+      allStudentIdsByGuardian,
+      itemsByInvoice,
       invoiceBalanceMap,
+      attendanceBySession,
+      commentBySession,
+      latestClassRateByClass,
+      latestTutorRateByTutor,
+      tutorPaymentsByKey,
     };
   }, [visible]);
   const options = (table: string, field = 'full_name'): [string, string][] =>
@@ -1980,23 +2071,48 @@ export function App({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ operation, payload }),
         });
-        const result = await r.json();
-        if (!r.ok) throw new Error(result.error);
-        return result as { id: unknown };
+        const result = (await r.json().catch(() => null)) as {
+          id?: unknown;
+          error?: string;
+        } | null;
+        if (!r.ok) throw new Error(result?.error || 'Permintaan gagal disimpan.');
+        return (result || {}) as { id: unknown };
       };
+      const runBatch = async <T,>(items: T[], limit: number, fn: (item: T) => Promise<void>) => {
+        let next = 0;
+        let failed: unknown = null;
+        await Promise.all(
+          Array.from({ length: Math.min(limit, items.length) }, async () => {
+            while (next < items.length && !failed) {
+              const item = items[next++];
+              try {
+                await fn(item);
+              } catch (err) {
+                if (!failed) failed = err;
+              }
+            }
+          }),
+        );
+        if (failed) throw failed;
+      };
+      const existingReports = new Map<unknown, Row>();
+      for (const r of data.monthly_student_reports || []) {
+        if (r.period === month && !existingReports.has(r.student_id)) {
+          existingReports.set(r.student_id, r);
+        }
+      }
       let latest: Dataset | null = null;
       try {
-        for (const sid of studentIds) {
-          const old = (data.monthly_student_reports || []).find(
-            (r) => r.student_id === sid && r.period === month,
-          );
+        await runBatch(studentIds, 4, async (sid) => {
+          const old = existingReports.get(sid);
           if (old?.status === 'approved') await save('reopen_report', { report: old.id });
           const prepared = await save('prepare_report', { student: sid, report_month: month });
           await save('approve_report', { report: prepared.id || old?.id });
-        }
+        });
         // Invois keluarga terpilih sahaja, bukan semua penjaga.
-        for (const guardian of guardiansOf(studentIds))
+        await runBatch(guardiansOf(studentIds), 4, async (guardian) => {
           await save('guardian_invoice', { billing_period: month, guardian });
+        });
       } finally {
         const refresh = await apiFetch('/api/data', { cache: 'no-store' });
         // Muat semula walaupun satu langkah gagal, supaya paparan sepadan dengan pangkalan data.
@@ -2322,22 +2438,11 @@ export function App({
       fields: [],
       transform: () => ({ cid: classId }),
     });
-  // Kadar khas kelas yang berkuat kuasa hari ini (terkini dengan tarikh mula <= hari ini).
-  const latestRate = (rows: Row[]) => {
-    const today = klDate(new Date().toISOString());
-    return rows
-      .filter((r) => String(r.effective_from) <= today)
-      .sort(
-        (a, b) =>
-          String(b.effective_from).localeCompare(String(a.effective_from)) ||
-          String(b.created_at || '').localeCompare(String(a.created_at || '')),
-      )[0];
-  };
+  // Kadar khas kelas yang berkuat kuasa hari ini (diindeks sekali dalam `rel`).
   const classRates = (cid: unknown) =>
-    latestRate(all('class_rate_overrides').filter((r) => r.class_id === cid)) as
+    rel.latestClassRateByClass.get(cid) as
       { fee_sen?: number | null; allowance_sen?: number | null } | undefined;
-  const tutorRate = (tid: unknown) =>
-    latestRate(all('tutor_rate_overrides').filter((r) => r.staff_id === tid));
+  const tutorRate = (tid: unknown) => rel.latestTutorRateByTutor.get(tid);
   // Admin: pindah kelas kepada tutor lain mulai tarikh dipilih.
   const transferClass = (classId: unknown, program: string, currentTutor: string) =>
     setDialog({
@@ -2720,11 +2825,11 @@ export function App({
       .filter((s) => s.class_id === cid && s.status === 'completed')
       .sort((a, b) => String(b.starts_at).localeCompare(String(a.starts_at)));
     const markOf = (sid: unknown) =>
-      statusLabels[String(all('attendance').find((a) => a.session_id === sid)?.status)] || '—';
+      statusLabels[String(rel.attendanceBySession.get(sid)?.[0]?.status)] || '—';
     // Sesi yang dikira, ikut tertib masa: selepas kuota asas = sesi ganti (amber).
     const counted = done
       .filter((s) =>
-        all('attendance').some((a) => a.session_id === s.id && countsTowardQuota(a.status)),
+        (rel.attendanceBySession.get(s.id) || []).some((a) => countsTowardQuota(a.status)),
       )
       .slice()
       .reverse();
@@ -2824,11 +2929,25 @@ export function App({
     () => (needsAllowances ? allowanceRows(visible, month) : []),
     [visible, month, needsAllowances],
   );
-  const allowanceByTutor = useMemo(() => {
-    const map = new Map<unknown, number>();
-    for (const r of allowances) map.set(r.tutorId, (map.get(r.tutorId) || 0) + r.payable_sen);
-    return map;
-  }, [allowances]);
+  const { allowanceByTutor, allowanceBySession, allowanceByClass, allowanceCountByTutor } =
+    useMemo(() => {
+      const byTutor = new Map<unknown, number>();
+      const bySession = new Map<unknown, (typeof allowances)[number]>();
+      const byClass = new Map<unknown, number>();
+      const countByTutor = new Map<unknown, number>();
+      for (const r of allowances) {
+        byTutor.set(r.tutorId, (byTutor.get(r.tutorId) || 0) + r.payable_sen);
+        bySession.set(r.session.id, r);
+        byClass.set(r.session.class_id, (byClass.get(r.session.class_id) || 0) + r.payable_sen);
+        if (r.payable_sen > 0) countByTutor.set(r.tutorId, (countByTutor.get(r.tutorId) || 0) + 1);
+      }
+      return {
+        allowanceByTutor: byTutor,
+        allowanceBySession: bySession,
+        allowanceByClass: byClass,
+        allowanceCountByTutor: countByTutor,
+      };
+    }, [allowances]);
   const allowanceOf = (tid: unknown) => allowanceByTutor.get(String(tid)) || 0;
   const feesMemo = useMemo(
     () => (section === 'finance' ? feeRows(visible, month) : []),
@@ -3514,9 +3633,8 @@ export function App({
               ) : (
                 'Tiada'
               ),
-              all('student_guardians')
-                .filter((sg) => sg.guardian_id === g.id)
-                .map((sg) => lookup('students', sg.student_id))
+              (rel.allStudentIdsByGuardian.get(g.id) || [])
+                .map((sid) => lookup('students', sid))
                 .join(', '),
               // Jemputan e-mel memerlukan fungsi pelayan; tiada dalam binaan statik (Pages).
               ...(isStatic()
@@ -3551,8 +3669,8 @@ export function App({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, role: inviteRole, guardianId: guardian }),
       });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
+      const j = (await r.json().catch(() => null)) as { error?: string } | null;
+      if (!r.ok) throw new Error(j?.error || 'Jemputan gagal');
       setNotice('Jemputan dihantar melalui Supabase Auth.');
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'Jemputan gagal');
@@ -3727,21 +3845,17 @@ export function App({
   }
   function calendarScreen() {
     if (role === 'tutor') {
-      const mine = all('class_tutors')
-        .filter((t) => t.staff_id === activeTutor && !t.ends_on)
-        .map((t) => t.class_id);
-      const rows = all('enrollments').filter(
-        (e) => e.status === 'active' && mine.includes(e.class_id),
-      );
+      const mineList = rel.activeClassIdsByTutor.get(activeTutor) || [];
+      const mineSet = new Set<unknown>(mineList);
+      const rows = mineList.flatMap((cid) => rel.activeEnrollmentsByClass.get(cid) || []);
       const sub = page.split('/')[1] || '';
       // Kelas yang sudah direkod bulan dipilih (sama seperti senarai "Kelas telah dilaksanakan").
       const recorded = monthlySessions
-        .filter((s) => mine.includes(s.class_id) && s.status === 'completed')
+        .filter((s) => mineSet.has(s.class_id) && s.status === 'completed')
         .sort((a, b) => String(b.starts_at).localeCompare(String(a.starts_at)));
       // Nama murid kelas itu (kelas kumpulan: dua nama pertama + bilangan selebihnya).
       const who = (cid: unknown) => {
-        const names = rows
-          .filter((e) => e.class_id === cid)
+        const names = (rel.activeEnrollmentsByClass.get(cid) || [])
           .map((e) => lookup('students', e.student_id))
           .sort((x, y) => x.localeCompare(y));
         return names.length > 2
@@ -3768,7 +3882,7 @@ export function App({
       );
       // Senarai kelas seorang murid: lihat sahaja; ubah rekod hanya melalui Edit.
       if (sub && sub !== 'semua') {
-        if (!mine.includes(sub)) return <Empty text="Kelas tidak ditemui atau bukan kelas anda." />;
+        if (!mineSet.has(sub)) return <Empty text="Kelas tidak ditemui atau bukan kelas anda." />;
         return (
           <>
             <div className="class-log-head">
@@ -3791,7 +3905,7 @@ export function App({
       }
       if (sub === 'semua') {
         const marks = (sid: unknown) => {
-          const own = all('attendance').filter((a) => a.session_id === sid);
+          const own = rel.attendanceBySession.get(sid) || [];
           if (own.length <= 1) return statusLabels[String(own[0]?.status)] || '—';
           const n = new Map<string, number>();
           for (const a of own) {
@@ -3928,7 +4042,7 @@ export function App({
     // Tab Hari ini hanya menyenaraikan tutor yang ada sekurang-kurangnya satu sesi hari ini.
     const todayTutors = [...new Set(todays.map((x) => String(x.tutor_id)))];
     const attendanceOf = (sid: unknown) => {
-      const mark = all('attendance').find((a) => a.session_id === sid);
+      const mark = rel.attendanceBySession.get(sid)?.[0];
       return mark ? statusLabels[String(mark.status)] : '—';
     };
     return (
@@ -4046,20 +4160,15 @@ export function App({
             );
             const countMarks = (ss: Row[], statuses: string[]) =>
               ss.filter((x) =>
-                all('attendance').some(
-                  (a) => a.session_id === x.id && statuses.includes(String(a.status)),
+                (rel.attendanceBySession.get(x.id) || []).some((a) =>
+                  statuses.includes(String(a.status)),
                 ),
               ).length;
             const review = classIds.includes(reviewClass) ? reviewClass : '';
             const reviewed = scoped
               .filter((x) => x.class_id === review)
               .sort((x, y) => String(x.starts_at).localeCompare(String(y.starts_at)));
-            const commentOf = (sid: unknown) =>
-              String(
-                all('generated_parent_comments').find(
-                  (c) => c.session_id === sid && c.status !== 'retracted',
-                )?.text || '—',
-              );
+            const commentOf = (sid: unknown) => rel.commentBySession.get(sid) || '—';
             return (
               <>
                 <Card
@@ -4091,9 +4200,7 @@ export function App({
                       .map((cid) => {
                         const ss = scoped.filter((x) => x.class_id === cid);
                         const done = ss.filter((x) => x.status === 'completed').length;
-                        const pay = allowances
-                          .filter((r) => r.session.class_id === cid)
-                          .reduce((n, r) => n + r.payable_sen, 0);
+                        const pay = allowanceByClass.get(cid) || 0;
                         return [
                           <strong key="n">{lookup('classes', cid, 'name')}</strong>,
                           ...(byTutor
@@ -4128,7 +4235,7 @@ export function App({
                     <Table
                       headers={['Tarikh', 'Masa', 'Kehadiran', 'Ulasan tutor', 'Elaun']}
                       rows={reviewed.map((x) => {
-                        const r = allowances.find((a) => a.session.id === x.id);
+                        const r = allowanceBySession.get(x.id);
                         return [
                           `${dateLabel(String(x.starts_at))}`,
                           timeLabel(String(x.starts_at)),
@@ -4314,44 +4421,18 @@ export function App({
             }
           >
             {(() => {
-              // Indeks sekali supaya carian invois tidak mengimbas jadual berulang kali.
-              const itemsByInvoice = new Map<unknown, unknown[]>();
-              for (const x of all('invoice_items')) {
-                if (!x.student_id) continue;
-                const list = itemsByInvoice.get(x.invoice_id) || [];
-                list.push(x.student_id);
-                itemsByInvoice.set(x.invoice_id, list);
-              }
-              const kidsByGuardian = new Map<unknown, unknown[]>();
-              for (const l of all('student_guardians')) {
-                const list = kidsByGuardian.get(l.guardian_id) || [];
-                list.push(l.student_id);
-                kidsByGuardian.set(l.guardian_id, list);
-              }
-              const tutorsByClass = new Map<unknown, string[]>();
-              for (const t of all('class_tutors')) {
-                if (t.ends_on) continue;
-                const list = tutorsByClass.get(t.class_id) || [];
-                list.push(lookup('staff_profiles', t.staff_id, 'display_name'));
-                tutorsByClass.set(t.class_id, list);
-              }
-              const tutorsByStudent = new Map<unknown, string[]>();
-              for (const e of all('enrollments')) {
-                if (e.status !== 'active') continue;
-                const ts = tutorsByClass.get(e.class_id);
-                if (!ts?.length) continue;
-                const list = tutorsByStudent.get(e.student_id) || [];
-                list.push(...ts);
-                tutorsByStudent.set(e.student_id, list);
-              }
               const studentsOf = (i: Row) => {
-                const ids = itemsByInvoice.get(i.id);
-                return [...new Set(ids?.length ? ids : kidsByGuardian.get(i.guardian_id) || [])];
+                const ids = rel.itemsByInvoice.get(i.id);
+                return [
+                  ...new Set(
+                    ids?.length ? ids : rel.allStudentIdsByGuardian.get(i.guardian_id) || [],
+                  ),
+                ];
               };
               const tutorsOf = (studentIds: unknown[]) => [
-                ...new Set(studentIds.flatMap((sid) => tutorsByStudent.get(sid) || [])),
+                ...new Set(studentIds.flatMap((sid) => rel.tutorsByStudent.get(sid) || [])),
               ];
-              const q = invoiceQuery.trim().toLowerCase();
+              const q = deferredInvoiceQuery.trim().toLowerCase();
               const items = all('invoices')
                 .filter((i) => matches({ ...i, guardian: lookup('guardians', i.guardian_id) }))
                 .map((i) => {
@@ -4756,11 +4837,8 @@ export function App({
       }),
     });
   };
-  // Bayaran elaun bulan dipilih (rekod 'void' kekal sebagai sejarah).
-  const tutorPayments = (tid: string) =>
-    all('tutor_month_payments')
-      .filter((p) => p.staff_id === tid && p.period === month)
-      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  // Bayaran elaun bulan dipilih (diindeks sekali dalam `rel`; rekod 'void' kekal sebagai sejarah).
+  const tutorPayments = (tid: string) => rel.tutorPaymentsByKey.get(`${tid}\0${month}`) || [];
   const tutorPaidSen = (tid: string) =>
     tutorPayments(tid)
       .filter((p) => p.status === 'paid')
@@ -4882,14 +4960,22 @@ export function App({
       </div>
     ) : null;
   const downloadPayslip = async (tid: string) => {
-    const slip = buildPayslip(visible, tid, month);
-    const paidOn = lastTutorPayment(tid)?.paid_on;
-    downloadBlob(
-      new Blob([await payslipPdf(slip, paidOn ? String(paidOn) : payDate, orgContact())], {
-        type: 'application/pdf',
-      }),
-      payslipFileName(slip),
-    );
+    setBusy(true);
+    setNotice('');
+    try {
+      const slip = buildPayslip(visible, tid, month);
+      const paidOn = lastTutorPayment(tid)?.paid_on;
+      downloadBlob(
+        new Blob([await payslipPdf(slip, paidOn ? String(paidOn) : payDate, orgContact())], {
+          type: 'application/pdf',
+        }),
+        payslipFileName(slip),
+      );
+    } catch {
+      setNotice('Payslip gagal dijana. Cuba semula.');
+    } finally {
+      setBusy(false);
+    }
   };
   const payslipBar = (tid?: string) => (
     <div className="payslip-bar">
@@ -4908,15 +4994,23 @@ export function App({
           disabled={busy || !allowances.length}
           onClick={() =>
             void (async () => {
-              const ids = [...new Set(allowances.map((r) => r.tutorId))];
-              downloadBlob(
-                await payslipsZip(
-                  ids.map((id) => buildPayslip(visible, id, month)),
-                  payDate,
-                  orgContact(),
-                ),
-                fileName(['Payslip Semua Tutor', monthLabel(month)], 'zip'),
-              );
+              setBusy(true);
+              setNotice('');
+              try {
+                const ids = [...new Set(allowances.map((r) => r.tutorId))];
+                downloadBlob(
+                  await payslipsZip(
+                    ids.map((id) => buildPayslip(visible, id, month)),
+                    payDate,
+                    orgContact(),
+                  ),
+                  fileName(['Payslip Semua Tutor', monthLabel(month)], 'zip'),
+                );
+              } catch {
+                setNotice('ZIP payslip gagal dijana. Cuba semula.');
+              } finally {
+                setBusy(false);
+              }
             })()
           }
         >
@@ -5027,7 +5121,7 @@ export function App({
                   const rowsOf = (ids: string[]) =>
                     ids.map((tid) => [
                       <strong key="n">{lookup('staff_profiles', tid, 'display_name')}</strong>,
-                      allowances.filter((r) => r.tutorId === tid && r.payable_sen > 0).length,
+                      allowanceCountByTutor.get(tid) || 0,
                       <strong key="t">{formatMoney(allowanceOf(tid))}</strong>,
                       tutorPayStatus(tid),
                       <button key="o" className="text-link" onClick={() => setAllowanceTab(tid)}>
@@ -5222,7 +5316,7 @@ export function App({
           </div>
           {(() => {
             // Pratonton dalam kotak skrol dengan carian; muat turun tetap mengandungi semua baris.
-            const q = reportQuery.trim().toLowerCase();
+            const q = deferredReportQuery.trim().toLowerCase();
             const shown = q
               ? report.rows.filter((row) => row.some((v) => String(v).toLowerCase().includes(q)))
               : report.rows;
@@ -5378,9 +5472,7 @@ export function App({
             rows={relatedInvoices.map((i) => [
               String(i.number),
               formatMoney(Number(i.total_sen)),
-              formatMoney(
-                invoiceBalance(i, all('payments'), all('payment_allocations')).outstanding,
-              ),
+              formatMoney(rel.invoiceBalanceMap.get(i.id)?.outstanding ?? Number(i.total_sen || 0)),
               <Badge key="status" value={i.status} />,
             ])}
           />
@@ -5411,8 +5503,8 @@ export function App({
       form.set('paymentId', paymentId);
       form.set('file', file);
       const r = await apiFetch('/api/upload', { method: 'POST', body: form });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
+      const j = (await r.json().catch(() => null)) as { error?: string } | null;
+      if (!r.ok) throw new Error(j?.error || 'Muat naik gagal');
       setNotice('Bukti berjaya dimuat naik untuk semakan.');
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'Muat naik gagal');
@@ -5462,8 +5554,8 @@ export function App({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ password }),
               });
-              const result = await r.json();
-              if (!r.ok) throw new Error(result.error);
+              const result = (await r.json().catch(() => null)) as { error?: string } | null;
+              if (!r.ok) throw new Error(result?.error || 'Kata laluan tidak dapat disimpan.');
               form.reset();
               setHasPassword(true);
               setMustChange(false);
@@ -5666,24 +5758,20 @@ export function App({
   };
   // Paparan pentadbir berpusatkan tutor: senarai tutor, kemudian profil dengan murid dan sesi.
   function tutorsScreen() {
-    const { start, end } = monthBounds(month);
-    const [startMs, endMs] = [Date.parse(start), Date.parse(end)];
-    const inMonth = (s: Row) => {
-      const t = Date.parse(String(s.starts_at));
-      return t >= startMs && t < endMs;
-    };
-    const classesOf = (tid: unknown) =>
-      all('class_tutors')
-        .filter((c) => c.staff_id === tid && !c.ends_on)
-        .map((c) => c.class_id);
+    const sessionsByTutor = new Map<unknown, Row[]>();
+    for (const s of monthlySessions) {
+      const list = sessionsByTutor.get(s.tutor_id);
+      if (list) list.push(s);
+      else sessionsByTutor.set(s.tutor_id, [s]);
+    }
     const studentsOf = (tid: unknown) =>
-      all('enrollments').filter(
-        (e) => e.status === 'active' && classesOf(tid).includes(e.class_id),
+      (rel.activeClassIdsByTutor.get(tid) || []).flatMap(
+        (cid) => rel.activeEnrollmentsByClass.get(cid) || [],
       );
     const sessionsOf = (tid: unknown) =>
-      all('class_sessions')
-        .filter((s) => s.tutor_id === tid && inMonth(s))
-        .sort((x, y) => String(x.starts_at).localeCompare(String(y.starts_at)));
+      [...(sessionsByTutor.get(tid) || [])].sort((x, y) =>
+        String(x.starts_at).localeCompare(String(y.starts_at)),
+      );
     const done = (ss: Row[]) => ss.filter((s) => s.status === 'completed').length;
     const tutors = all('staff_profiles').filter((t) => t.role === 'tutor' && t.active !== false);
     const tutorId = page.split('/')[1];
@@ -5807,12 +5895,9 @@ export function App({
                   timeLabel(String(s.starts_at)),
                   lookup('classes', s.class_id, 'name'),
                   `${(new Date(String(s.ends_at)).getTime() - new Date(String(s.starts_at)).getTime()) / 60000} min`,
-                  <Badge
-                    key="s"
-                    value={all('attendance').find((a) => a.session_id === s.id)?.status || '—'}
-                  />,
+                  <Badge key="s" value={rel.attendanceBySession.get(s.id)?.[0]?.status || '—'} />,
                   (() => {
-                    const r = allowances.find((x) => x.session.id === s.id);
+                    const r = allowanceBySession.get(s.id);
                     return r ? formatMoney(r.payable_sen) : '—';
                   })(),
                   <button key="o" className="text-link" onClick={() => go(`sessions/${s.id}`)}>
@@ -6559,15 +6644,22 @@ function SessionEditor({
   }).format(new Date(startIso));
   const [classDate, setClassDate] = useState(initialDate);
   const [classTime, setClassTime] = useState(initialTime);
-  const students = data.students.filter((s) =>
-    data.enrollments.some((e) => e.class_id === session.class_id && e.student_id === s.id),
-  );
+  const students = useMemo(() => {
+    const enrolledIds = new Set(
+      data.enrollments.filter((e) => e.class_id === session.class_id).map((e) => e.student_id),
+    );
+    return data.students.filter((s) => enrolledIds.has(s.id));
+  }, [data.enrollments, data.students, session.class_id]);
+  const sessionAttendanceByStudent = useMemo(() => {
+    const map = new Map<unknown, Row>();
+    for (const a of data.attendance) {
+      if (a.session_id === session.id && !map.has(a.student_id)) map.set(a.student_id, a);
+    }
+    return map;
+  }, [data.attendance, session.id]);
   // Rekod sedia ada dimuatkan semula supaya tutor boleh membetulkan kehadiran yang tersilap.
   const savedAttendance = (sid: unknown) =>
-    String(
-      data.attendance.find((a) => a.session_id === session.id && a.student_id === sid)?.status ||
-        '',
-    );
+    String(sessionAttendanceByStudent.get(sid)?.status || '');
   const savedAssessment = (sid: unknown) => {
     const latest = data.generated_parent_comments
       .filter(
@@ -6590,8 +6682,7 @@ function SessionEditor({
   };
   // Bacaan sesi (Iqra'/al-Quran) yang disimpan, atau kosong.
   const savedReading = (sid: unknown): Partial<Reading> =>
-    (data.attendance.find((a) => a.session_id === session.id && a.student_id === sid)
-      ?.reading as Reading | null) || {};
+    (sessionAttendanceByStudent.get(sid)?.reading as Reading | null) || {};
   // Bacaan sesi terdahulu murid ini sebagai rujukan untuk menyambung (diindeks sekali).
   const previousReadingByStudent = useMemo(() => {
     const sessionStart = new Map<unknown, string>(
@@ -6628,19 +6719,22 @@ function SessionEditor({
   const attendedNow = ['present', 'late', 'makeup'].includes(attendance);
   const topicText = topic.trim();
   const topicMissing = topicMode && attendedNow && !topicText;
-  const lastTopic = topicMode
-    ? String(
-        data.class_sessions
-          .filter(
-            (x) =>
-              x.class_id === session.class_id &&
-              x.id !== session.id &&
-              String(x.starts_at) < startIso &&
-              String(x.topic || '').trim(),
-          )
-          .sort((a, b) => String(b.starts_at).localeCompare(String(a.starts_at)))[0]?.topic || '',
-      )
-    : '';
+  const lastTopic = useMemo(() => {
+    if (!topicMode) return '';
+    let latestAt = '';
+    let best = '';
+    for (const x of data.class_sessions) {
+      if (x.class_id !== session.class_id || x.id === session.id) continue;
+      const at = String(x.starts_at || '');
+      const t = String(x.topic || '').trim();
+      if (!t || at >= startIso) continue;
+      if (!latestAt || at > latestAt) {
+        latestAt = at;
+        best = t;
+      }
+    }
+    return best;
+  }, [data.class_sessions, session.class_id, session.id, startIso, topicMode]);
   // Bacaan al-Quran (Kelancaran/Tahsin): tutor menaip muka surat sahaja; surah dan juzuk automatik.
   const autoSurah = kind === 'quran' && surahFromPage(program?.code);
   const autoReading = (r: Partial<Reading>): Partial<Reading> => ({

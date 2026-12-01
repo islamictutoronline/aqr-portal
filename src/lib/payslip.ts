@@ -1,6 +1,6 @@
 import { Dataset, ORGANIZATION, Rate, formatMoney, dateLabel, fileName } from './core';
 import { allowanceRows } from './reporting';
-import { monthLabel, embedBrand } from './student-reports';
+import { monthLabel, embedBrand, loadReportFont } from './student-reports';
 import { BrandBytes, loadBrandBytes } from './brand';
 
 export type PayslipLine = { label: string; rate_sen: number; sessions: number; total_sen: number };
@@ -23,10 +23,16 @@ export type Payslip = {
 export function buildPayslip(data: Dataset, tutorId: string, month: string): Payslip {
   const all = (t: string) => data[t] || [];
   const rows = allowanceRows(data, month).filter((r) => r.tutorId === tutorId && r.payable_sen > 0);
-  const programOf = (classId: unknown) => {
-    const cls = all('classes').find((c) => c.id === classId);
-    return all('programs').find((p) => p.id === cls?.program_id);
-  };
+  const classesById = new Map<unknown, (typeof data.classes)[number]>(
+    all('classes').map((c) => [c.id, c]),
+  );
+  const programsById = new Map<unknown, (typeof data.programs)[number]>(
+    all('programs').map((p) => [p.id, p]),
+  );
+  const programsByCode = new Map<unknown, (typeof data.programs)[number]>(
+    all('programs').map((p) => [p.code, p]),
+  );
+  const programOf = (classId: unknown) => programsById.get(classesById.get(classId)?.program_id);
   const lastDay = `${month}-28`;
   const rates = (all('tutor_allowance_rates') as unknown as Rate[]).filter(
     (r) =>
@@ -34,7 +40,7 @@ export function buildPayslip(data: Dataset, tutorId: string, month: string): Pay
   );
   const counted = new Set<unknown>();
   const lines: PayslipLine[] = rates.map((rate) => {
-    const program = all('programs').find((p) => p.code === rate.program_code);
+    const program = programsByCode.get(rate.program_code);
     const matched = rows.filter(
       (r) =>
         programOf(r.session.class_id)?.code === rate.program_code &&
@@ -93,15 +99,18 @@ export async function payslipPdf(
   const fontkit = (await import('@pdf-lib/fontkit')).default;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  const load = async (file: string) =>
-    new Uint8Array(await (await fetch(new URL(`fonts/${file}`, document.baseURI))).arrayBuffer());
-  const regularBytes = fontBytes || (await load('report-latin.woff'));
+  const [regularBytes, boldBytesLoaded, brandLoaded] = await Promise.all([
+    fontBytes ? Promise.resolve(fontBytes) : loadReportFont('report-latin.woff'),
+    boldBytes
+      ? Promise.resolve(boldBytes)
+      : fontBytes
+        ? Promise.resolve(fontBytes)
+        : loadReportFont('report-latin-bold.woff'),
+    brand ? Promise.resolve(brand) : fontBytes ? Promise.resolve({}) : loadBrandBytes(),
+  ]);
   const font = await doc.embedFont(regularBytes, { subset: true });
-  const bold = await doc.embedFont(
-    boldBytes || (fontBytes ? regularBytes : await load('report-latin-bold.woff')),
-    { subset: true },
-  );
-  const logos = await embedBrand(doc, brand ?? (fontBytes ? {} : await loadBrandBytes()));
+  const bold = await doc.embedFont(boldBytesLoaded, { subset: true });
+  const logos = await embedBrand(doc, brandLoaded);
   const C = {
     navy: rgb(0.071, 0.263, 0.239),
     gold: rgb(0.678, 0.58, 0.38),
