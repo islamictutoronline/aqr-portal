@@ -2,7 +2,7 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Pemuatan data pantas (1 RPC + indeks DB + cache konteks + indeks memori) — 1 Disember 2026 (migrasi 54 dipasang pengguna)
+## Pemuatan data pantas (1 RPC + indeks DB + cache konteks + indeks memori) — 1 Disember 2026 (dideploy: commit 8c43e43, Pages run 46550270323, aset index-w7OuiiQs.js; migrasi 54 dipasang)
 
 Aduan pengguna: pemuatan data sangat perlahan ("data loading sangat perlahan — semak dan selesaikan masalah").
 
@@ -25,7 +25,7 @@ Penyelesaian yang dilaksanakan:
 - **`src/components/app.tsx`**: `extend_schedule` dihadkan sekali sehari per peranan+staf (`localStorage`) dan ditangguhkan 1.5 s; `report` hanya dikira pada tab `reports`; `allowances` dilangkau bagi penjaga; `monthlySessions` dimemo.
 - **`src/lib/billing.ts` & `src/lib/monthly-quota.ts`**: pengindeksan O(1) menggunakan `WeakMap<Dataset, Index>` dengan semakan cap panjang tatasusunan + pemecahan rujukan pada mutasi demo, serta memo `studentCarry`.
 - **Bukti setempat:** `npm test` **171/171** (baharu: `tests/integration/fast-load.test.ts` 5 ujian PGlite mengesahkan pariti 100% RLS semua 48 jadual bagi `owner`/`tutor`/`guardian`, penolakan 42501 orang luar dan `extend_schedule`; `tests/unit/fast-load.test.ts` 3 ujian RPC/sandaran/cache), `test:pages` **110/110**, `typecheck`, `lint`, `format:check`, `build:pages`, `build` (Next.js).
-- **Status:** migrasi 54 dipasang pengguna di Supabase (1 Dis, "Success"); sedia untuk push & deploy GitHub Pages. **Belum:** ujian masa muat sebenar pada Supabase/peranti pengguna selepas deploy.
+- **Status:** migrasi 54 dipasang pengguna di Supabase (1 Dis, "Success"); commit `8c43e43`; [AQR checks #46550269876](https://github.com/islamictutoronline/aqr-portal/actions/runs/46550269876) dan [AQR GitHub Pages #46550270323](https://github.com/islamictutoronline/aqr-portal/actions/runs/46550270323) **success**; laman sebenar HTTP 200 dengan aset `index-w7OuiiQs.js` mengandungi `load_portal_data`. **Belum:** ujian masa muat sebenar dengan log masuk pada Supabase/peranti pengguna.
 
 ## Log masuk iPad dan 2–3 sesi sehari — 24 November 2026 (dideploy: commit 7a000c5, Pages run 45316121158, aset index-wcMP9ENQ.js; tiada migrasi)
 
