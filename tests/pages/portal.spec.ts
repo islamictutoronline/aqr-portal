@@ -480,7 +480,7 @@ test('admin saves bank details and downloads tutor payslips; tutor sees own pays
   await page.getByRole('button', { name: 'Elaun tutor', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Muat turun payslip saya' })).toBeVisible();
 });
-test('login uses email + password only and second tab is Akaun baharu (no Kod e-mel)', async ({
+test('login supports Log masuk (password), Kod OTP, and Akaun baharu tabs cleanly', async ({
   page,
 }) => {
   await page.goto('/');
@@ -494,9 +494,10 @@ test('login uses email + password only and second tab is Akaun baharu (no Kod e-
     'aria-selected',
     'true',
   );
-  await expect(page.getByRole('tab', { name: 'Kod e-mel' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Guna kod e-mel' })).toHaveCount(0);
   await expect(page.getByLabel('Kata laluan', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'guna Kod OTP' }).click();
+  await expect(page.getByRole('tab', { name: 'Kod OTP' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Hantar kod OTP' })).toBeVisible();
   await page.getByRole('tab', { name: 'Akaun baharu' }).click();
   await expect(page.getByRole('heading', { name: 'Daftar akaun baharu' })).toBeVisible();
   await expect(page.getByLabel('Nama penuh')).toBeVisible();

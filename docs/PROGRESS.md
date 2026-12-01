@@ -2,9 +2,9 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Buang Kod e-mel (OTP) & tab Akaun baharu — 1 Disember 2026:
+Skrin log masuk 3 tab (Log masuk · Kod OTP · Akaun baharu) & buang nota kaki — 1 Disember 2026:
 
-- [x] `portal/main.tsx`, `portal/client.ts`, `src/components/app.tsx`: buang sepenuhnya tab & aliran `Kod e-mel` (`signInWithOtp`), diganti dengan dua tab bersih **`Log masuk`** dan **`Akaun baharu`** (`Nama penuh`, `E-mel`, `Kata laluan`, `Ulang kata laluan` → `signUp`), serta bersihkan teks rujukan kod e-mel pada kad kata laluan.
+- [x] `portal/main.tsx`, `src/app/globals.css`: 3 tab bersih **`Log masuk`**, **`Kod OTP`** (`signInWithOtp` + `verifyOtp`) dan **`Akaun baharu`** (`signUp` + sokongan `verifyOtp` signup); buang teks nota kaki _"Hanya akaun berizin boleh melihat data…"_
 - [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail), `build:pages`, `test:pages` **116/116**, semakan visual desktop & telefon (`overflow: false`).
 
 Pembetulan punca masih perlahan (bootstrap 1 RPC, pengecilan payload, cache tab & O(N²)) — 1 Disember 2026 (dideploy: commit `df582b6`, Pages `#46617850585`, migrasi 56 dipasang):

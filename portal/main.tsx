@@ -89,10 +89,12 @@ function Root() {
     [email, setEmail] = useState(''),
     [password, setPassword] = useState(''),
     [confirmPassword, setConfirmPassword] = useState(''),
+    [token, setToken] = useState(''),
+    [otpMode, setOtpMode] = useState<'email' | 'signup' | null>(null),
     [busy, setBusy] = useState(false),
     // Lalai: kekal log masuk (iPad/telefon sendiri); peranti kongsi boleh membuang tanda.
     [trusted, setTrusted] = useState(localStorage.getItem('aqr.trusted') !== 'no'),
-    [authTab, setAuthTab] = useState<'login' | 'register'>('login'),
+    [authTab, setAuthTab] = useState<'login' | 'otp' | 'register'>('login'),
     [signed, setSigned] = useState(false),
     [applicantName, setApplicantName] = useState(''),
     // Pemuatan akaun gagal kerana sambungan/sesi (bukan akaun baharu): tawarkan Cuba semula.
@@ -106,11 +108,13 @@ function Root() {
       setSlow(false);
     };
   }, [loading]);
-  const switchTab = (next: 'login' | 'register') => {
+  const switchTab = (next: 'login' | 'otp' | 'register') => {
     setAuthTab(next);
     setMessage('');
     setPassword('');
     setConfirmPassword('');
+    setToken('');
+    setOtpMode(null);
   };
   const demo = demoAllowed && new URLSearchParams(location.search).get('demo') === '1';
   useEffect(() => {
@@ -291,11 +295,25 @@ function Root() {
         if (error) throw new Error('E-mel atau kata laluan salah.');
         return;
       }
+      if (authTab === 'otp') {
+        const { error } = await db.auth.signInWithOtp({
+          email: cleanEmail,
+          options: {
+            shouldCreateUser: false,
+            emailRedirectTo: location.origin + location.pathname,
+          },
+        });
+        if (error) throw new Error('Kod OTP tidak dapat dihantar. Semak e-mel atau hubungi admin.');
+        setOtpMode('email');
+        setMessage('Semak e-mel untuk pautan atau kod OTP.');
+        return;
+      }
       const cleanName = fullName.trim();
       const { data, error } = await db.auth.signUp({
         email: cleanEmail,
         password,
         options: {
+          emailRedirectTo: location.origin + location.pathname,
           data: { full_name: cleanName, password_set: true },
         },
       });
@@ -314,8 +332,9 @@ function Root() {
       }
       setApplicantName(cleanName);
       if (!data.session) {
+        setOtpMode('signup');
         setMessage(
-          'Akaun telah dicipta. Jika tidak terus log masuk, minta admin matikan "Confirm email" dalam Supabase Authentication → Providers → Email.',
+          'Akaun dicipta. Semak e-mel untuk pautan atau masukkan kod pengesahan di bawah.',
         );
       }
     } catch (err) {
@@ -323,6 +342,19 @@ function Root() {
     } finally {
       setBusy(false);
     }
+  }
+  async function verifyOtpCode(e: FormEvent) {
+    e.preventDefault();
+    if (!otpMode) return;
+    setBusy(true);
+    setMessage('');
+    const { error } = await db.auth.verifyOtp({
+      email: email.trim(),
+      token: token.trim(),
+      type: otpMode,
+    });
+    setBusy(false);
+    if (error) setMessage('Kod tidak sah atau telah tamat tempoh.');
   }
   if (demo) {
     // ?demo=1&role=tutor membuka pratonton terus sebagai tutor (demo pembangunan sahaja).
@@ -398,7 +430,9 @@ function Root() {
           <p className="auth-lead">
             {authTab === 'register' && !signed
               ? 'Cipta akaun dengan e-mel dan kata laluan untuk memohon akses tutor atau portal keluarga.'
-              : 'Log masuk dengan e-mel dan kata laluan anda.'}
+              : authTab === 'otp' && !signed
+                ? 'Log masuk menggunakan kod pengesahan sekali guna (OTP) ke e-mel anda.'
+                : 'Log masuk dengan e-mel dan kata laluan anda.'}
           </p>
           {!configured ? (
             <p role="status">
@@ -472,6 +506,15 @@ function Root() {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={authTab === 'otp'}
+                  className={authTab === 'otp' ? 'active' : ''}
+                  onClick={() => switchTab('otp')}
+                >
+                  Kod OTP
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={authTab === 'register'}
                   className={authTab === 'register' ? 'active' : ''}
                   onClick={() => switchTab('register')}
@@ -506,19 +549,21 @@ function Root() {
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </label>
-                <label>
-                  Kata laluan
-                  <input
-                    type="password"
-                    autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
-                    placeholder={
-                      authTab === 'register' ? 'Min. 10 aksara (huruf & nombor)' : undefined
-                    }
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </label>
+                {authTab !== 'otp' && (
+                  <label>
+                    Kata laluan
+                    <input
+                      type="password"
+                      autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
+                      placeholder={
+                        authTab === 'register' ? 'Min. 10 aksara (huruf & nombor)' : undefined
+                      }
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </label>
+                )}
                 {authTab === 'register' && (
                   <label>
                     Ulang kata laluan
@@ -533,7 +578,11 @@ function Root() {
                 )}
                 {authTab === 'login' && (
                   <p className="auth-hint">
-                    Lupa kata laluan? Hubungi admin AQR untuk penetapan semula kata laluan.
+                    Lupa kata laluan? Hubungi admin AQR atau{' '}
+                    <button type="button" className="auth-link" onClick={() => switchTab('otp')}>
+                      guna Kod OTP
+                    </button>
+                    .
                   </p>
                 )}
                 <label className="check-label">
@@ -549,9 +598,27 @@ function Root() {
                     ? 'Memproses…'
                     : authTab === 'register'
                       ? 'Daftar akaun baharu'
-                      : 'Log masuk'}
+                      : authTab === 'otp'
+                        ? 'Hantar kod OTP'
+                        : 'Log masuk'}
                 </button>
               </form>
+              {otpMode && (
+                <form onSubmit={verifyOtpCode} className="auth-code">
+                  <label>
+                    Kod OTP daripada e-mel
+                    <input
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="123456"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <button disabled={busy}>Sahkan kod</button>
+                </form>
+              )}
             </>
           )}
           {message && <p role="status">{message}</p>}
@@ -560,10 +627,6 @@ function Root() {
               Lihat demo rekaan
             </a>
           )}
-          <p className="footnote">
-            Hanya akaun berizin boleh melihat data. Log keluar selepas menggunakan peranti
-            berkongsi.
-          </p>
         </div>
       </section>
     </main>

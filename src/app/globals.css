@@ -2005,7 +2005,8 @@ label {
 }
 .auth-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   padding: 4px;
   background: var(--surface-muted);
@@ -2013,6 +2014,8 @@ label {
 }
 .auth-tabs button {
   min-height: 40px;
+  padding: 0 8px;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--slate);
