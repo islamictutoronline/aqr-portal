@@ -1231,8 +1231,9 @@ export function App({
             .forEach((x) => (x.status = 'cancelled'));
         } else if (operation === 'move_session') {
           const sess = next.class_sessions.find((x) => x.id === payload.sid)!;
-          const length =
-            new Date(String(sess.ends_at)).getTime() - new Date(String(sess.starts_at)).getTime();
+          const length = payload.new_minutes
+            ? Number(payload.new_minutes) * 60000
+            : new Date(String(sess.ends_at)).getTime() - new Date(String(sess.starts_at)).getTime();
           const start = new Date(String(payload.new_start));
           sess.starts_at = start.toISOString();
           sess.ends_at = new Date(start.getTime() + length).toISOString();
@@ -2858,46 +2859,51 @@ export function App({
           {!done.length && <Empty text={`Belum ada kelas direkod pada ${monthLabel(month)}.`} />}
           <Table
             headers={['Tarikh', 'Masa', 'Kehadiran', '']}
-            rows={done.map((s) => [
-              dateLabel(String(s.starts_at)),
-              timeLabel(String(s.starts_at)),
-              s.extra ? (
-                <span key="m">
-                  {markOf(s.id)} <span className="pill">Tambahan</span>
-                </span>
-              ) : gantiIds.has(s.id) ? (
-                <span key="m">
-                  {markOf(s.id)} <span className="pill ganti">Ganti</span>
-                </span>
-              ) : (
-                markOf(s.id)
-              ),
-              <div key="a" className="button-row">
-                {s.id === currentId ? (
-                  <span className="pill">Sedang dibuka di atas</span>
+            rows={done.map((s) => {
+              const mins = Math.round(
+                (Date.parse(String(s.ends_at)) - Date.parse(String(s.starts_at))) / 60000,
+              );
+              return [
+                dateLabel(String(s.starts_at)),
+                `${timeLabel(String(s.starts_at))}${mins > 0 ? ` · ${mins} min` : ''}`,
+                s.extra ? (
+                  <span key="m">
+                    {markOf(s.id)} <span className="pill">Tambahan</span>
+                  </span>
+                ) : gantiIds.has(s.id) ? (
+                  <span key="m">
+                    {markOf(s.id)} <span className="pill ganti">Ganti</span>
+                  </span>
                 ) : (
-                  <button className="text-link" onClick={() => go(`sessions/${s.id}`)}>
-                    Edit
-                  </button>
-                )}
-                {!['verified', 'approved', 'paid'].includes(String(s.review_status)) &&
-                  !sessionLocked(visible, s) && (
-                    <button
-                      className="text-link danger"
-                      onClick={() =>
-                        setDialog({
-                          title: `Padam kelas ${dateLabel(String(s.starts_at))}`,
-                          operation: 'void_session',
-                          fields: [],
-                          transform: () => ({ sid: s.id }),
-                        })
-                      }
-                    >
-                      Padam
+                  markOf(s.id)
+                ),
+                <div key="a" className="button-row">
+                  {s.id === currentId ? (
+                    <span className="pill">Sedang dibuka di atas</span>
+                  ) : (
+                    <button className="text-link" onClick={() => go(`sessions/${s.id}`)}>
+                      Edit
                     </button>
                   )}
-              </div>,
-            ])}
+                  {!['verified', 'approved', 'paid'].includes(String(s.review_status)) &&
+                    !sessionLocked(visible, s) && (
+                      <button
+                        className="text-link danger"
+                        onClick={() =>
+                          setDialog({
+                            title: `Padam kelas ${dateLabel(String(s.starts_at))}`,
+                            operation: 'void_session',
+                            fields: [],
+                            transform: () => ({ sid: s.id }),
+                          })
+                        }
+                      >
+                        Padam
+                      </button>
+                    )}
+                </div>,
+              ];
+            })}
           />
         </Card>
       </>
@@ -2919,9 +2925,13 @@ export function App({
     });
     return ids.length ? ids : undefined;
   };
-  // Alih sesi di tempatnya: kehadiran kekal dan halaman kekal pada sesi yang sama.
-  const rescheduleSession = (session: Row, start: string) =>
-    mutate('move_session', { sid: session.id, new_start: start });
+  // Alih sesi atau ubah tempoh di tempatnya: kehadiran kekal dan halaman kekal pada sesi yang sama.
+  const rescheduleSession = (session: Row, start: string, minutes?: number) =>
+    mutate('move_session', {
+      sid: session.id,
+      new_start: start,
+      ...(minutes !== undefined ? { new_minutes: minutes } : {}),
+    });
   const needsAllowances =
     role !== 'guardian' &&
     ['dashboard', 'allowance', 'tutors', 'calendar', 'sessions'].includes(section);
@@ -6622,7 +6632,7 @@ function SessionEditor({
   data: Dataset;
   busy: boolean;
   mutate: (operation: string, payload: Record<string, unknown>) => Promise<boolean>;
-  reschedule: (session: Row, start: string) => Promise<boolean>;
+  reschedule: (session: Row, start: string, minutes?: number) => Promise<boolean>;
   onOpen: (sid: string) => void;
   month: string;
   notice?: string;
@@ -6642,8 +6652,13 @@ function SessionEditor({
     minute: '2-digit',
     hour12: false,
   }).format(new Date(startIso));
+  const initialMinutes = Math.max(
+    5,
+    Math.round((Date.parse(String(session.ends_at)) - Date.parse(startIso)) / 60000) || 30,
+  );
   const [classDate, setClassDate] = useState(initialDate);
   const [classTime, setClassTime] = useState(initialTime);
+  const [classMinutes, setClassMinutes] = useState(String(initialMinutes));
   const students = useMemo(() => {
     const enrolledIds = new Set(
       data.enrollments.filter((e) => e.class_id === session.class_id).map((e) => e.student_id),
@@ -6916,27 +6931,44 @@ function SessionEditor({
     </fieldset>
   );
   const dateChanged = safeDate !== initialDate || safeTime !== initialTime;
+  const parsedMinutes = Number(classMinutes) || initialMinutes;
+  const durationChanged = parsedMinutes !== initialMinutes;
+  const whenChanged = dateChanged || durationChanged;
+  const durationChoices = [30, 20].includes(initialMinutes) ? [30, 20] : [initialMinutes, 30, 20];
   async function save(publish: boolean) {
-    // Kelas direkod lewat atau pada hari lain: tarikh/jam yang diubah disimpan bersama kehadiran.
+    // Kelas direkod lewat, pada hari lain atau tempoh ditukar: disimpan bersama kehadiran.
     // Jika sudah ada kelas pada tarikh/jam itu, kehadiran direkod terus ke kelas tersebut.
     if (!validDate || !validTime) return;
     let sid = String(session.id);
-    if (dateChanged && !locked) {
+    if (whenChanged && !locked) {
       const parsed = new Date(`${safeDate}T${safeTime}:00+08:00`);
       if (Number.isNaN(parsed.getTime())) return;
-      const newStart = parsed.toISOString();
-      const other = data.class_sessions.find(
-        (x) =>
-          x.class_id === session.class_id &&
-          x.id !== session.id &&
-          !['cancelled', 'rescheduled'].includes(String(x.status)) &&
-          new Date(String(x.starts_at)).getTime() === new Date(newStart).getTime(),
-      );
-      if (other) sid = String(other.id);
-      else if (!(await reschedule(session, newStart))) return;
+      const newStart = dateChanged ? parsed.toISOString() : startIso;
+      const nextMinutes = durationChanged ? parsedMinutes : undefined;
+      if (dateChanged) {
+        const other = data.class_sessions.find(
+          (x) =>
+            x.class_id === session.class_id &&
+            x.id !== session.id &&
+            !['cancelled', 'rescheduled'].includes(String(x.status)) &&
+            new Date(String(x.starts_at)).getTime() === new Date(newStart).getTime(),
+        );
+        if (other) {
+          sid = String(other.id);
+          if (durationChanged && !(await reschedule(other, String(other.starts_at), parsedMinutes)))
+            return;
+        } else if (!(await reschedule(session, newStart, nextMinutes))) return;
+      } else if (!(await reschedule(session, startIso, parsedMinutes))) {
+        return;
+      }
     }
     // Blok berturut-turut (tarikh/jam tidak diubah): rekod yang sama untuk setiap sesi dalam blok.
     const block = [sid, ...(dateChanged ? [] : (linked || []).map((x) => String(x.id)))];
+    if (!dateChanged && durationChanged && !locked && linked?.length) {
+      for (const other of linked) {
+        if (!(await reschedule(other, String(other.starts_at), parsedMinutes))) return;
+      }
+    }
     for (let i = 0; i < block.length; i++)
       if (overQuota && extraOk && monthUsed + i + 1 > monthQuota)
         if (!(await mutate('extra_session', { sid: block[i] }))) return;
@@ -6973,7 +7005,7 @@ function SessionEditor({
       <span id="session-editor" />
       <Card
         title={String(cls?.name || 'Sesi')}
-        subtitle={`${dateLabel(String(session.starts_at))} · ${timeLabel(String(session.starts_at))} · ${students.length} murid`}
+        subtitle={`${dateLabel(String(session.starts_at))} · ${timeLabel(String(session.starts_at))} · ${initialMinutes} minit · ${students.length} murid`}
         action={
           onAdd && (
             <button className="primary" onClick={onAdd}>
@@ -7021,22 +7053,47 @@ function SessionEditor({
               onChange={(e) => setClassTime(e.target.value)}
             />
           </label>
-          {dateChanged && !locked && (
+          <label className="session-duration">
+            Tempoh sesi
+            <select
+              value={classMinutes}
+              disabled={locked || busy}
+              onChange={(e) => setClassMinutes(e.target.value)}
+            >
+              {durationChoices.map((m) => (
+                <option key={m} value={String(m)}>
+                  {m} minit
+                </option>
+              ))}
+            </select>
+          </label>
+          {whenChanged && !locked && (
             <button
               className="secondary"
               disabled={busy || !validDate || !validTime}
               onClick={() => {
                 if (!validDate || !validTime) return;
                 const parsed = new Date(`${safeDate}T${safeTime}:00+08:00`);
-                if (!Number.isNaN(parsed.getTime())) void reschedule(session, parsed.toISOString());
+                if (Number.isNaN(parsed.getTime())) return;
+                void reschedule(
+                  session,
+                  dateChanged ? parsed.toISOString() : startIso,
+                  durationChanged ? parsedMinutes : undefined,
+                );
               }}
             >
-              Simpan tarikh & jam
+              {dateChanged && durationChanged
+                ? 'Simpan tarikh, jam & tempoh'
+                : durationChanged
+                  ? 'Simpan tempoh'
+                  : 'Simpan tarikh & jam'}
             </button>
           )}
-          {dateChanged && !locked && (
+          {whenChanged && !locked && (
             <p className="inline-note session-when-note">
-              Tarikh/jam baharu akan disimpan bersama kehadiran apabila anda tekan Simpan.
+              {durationChanged && !dateChanged
+                ? 'Tempoh baharu (20/30 minit) akan mengemas kini elaun dan yuran sesi ini.'
+                : 'Tarikh/jam baharu akan disimpan bersama kehadiran apabila anda tekan Simpan.'}
             </p>
           )}
         </div>

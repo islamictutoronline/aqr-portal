@@ -1814,3 +1814,27 @@ test('cleaned admin/tutor UI hides obsolete static controls and guards blank dat
   await page.getByLabel('Tarikh kelas').fill('');
   await expect(page.getByRole('button', { name: /Simpan (kehadiran|perubahan)/ })).toBeDisabled();
 });
+
+test('tutor can edit session duration between 20 and 30 minutes inside edit view', async ({
+  page,
+}) => {
+  await page.goto('/?demo=1&role=tutor#/sessions/session-6');
+  const durationSelect = page.getByLabel('Tempoh sesi');
+  await expect(durationSelect).toBeVisible();
+  const initialValue = await durationSelect.inputValue();
+  const nextValue = initialValue === '30' ? '20' : '30';
+  await durationSelect.selectOption(nextValue);
+  await expect(page.getByRole('button', { name: 'Simpan tempoh' })).toBeVisible();
+  await page.getByRole('button', { name: 'Simpan tempoh' }).click();
+  await expect(page.locator('#session-editor + .card .card-heading p')).toContainText(
+    `${nextValue} minit`,
+  );
+  await expect(page.getByRole('button', { name: 'Simpan tempoh' })).toHaveCount(0);
+  // Tukar semula kepada nilai asal melalui butang Simpan kehadiran/perubahan.
+  await durationSelect.selectOption(initialValue);
+  await page.getByRole('button', { name: 'Hadir', exact: true }).click();
+  await page.getByRole('button', { name: 'Simpan tempoh' }).click();
+  await expect(page.locator('#session-editor + .card .card-heading p')).toContainText(
+    `${initialValue} minit`,
+  );
+});

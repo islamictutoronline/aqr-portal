@@ -499,3 +499,51 @@ describe('invois tambahan: pembetulan migrasi 48', () => {
     expect((await invoices()).map((i) => i.total)).toEqual([2000]);
   });
 });
+
+// Migrasi 57: ubah tempoh sesi (20/30 minit) melalui move_session.
+describe('ubah tempoh sesi (migrasi 57)', () => {
+  it('tutor boleh ubah tempoh 20 minit ↔ 30 minit di tempatnya atau bersama tarikh baharu', async () => {
+    await asUser(tutor);
+    const start = daysAgo(15, 20);
+    const sid = (
+      await one<{ id: string }>('select create_session($1,$2,$3,$4,$5,$6) id', [
+        org,
+        cls,
+        tutor,
+        start,
+        20,
+        '',
+      ])
+    ).id;
+    await record(sid);
+    const before = await one<{ starts_at: string; mins: number }>(
+      'select starts_at, round(extract(epoch from (ends_at - starts_at)) / 60)::int mins from class_sessions where id=$1',
+      [sid],
+    );
+    expect(before.mins).toBe(20);
+
+    // Ubah tempoh sahaja (tarikh & jam sama): 20 → 30 minit.
+    await db.query('select move_session($1,$2,$3,$4)', [org, sid, before.starts_at, 30]);
+    const afterSameTime = await one<{ starts_at: string; mins: number }>(
+      'select starts_at, round(extract(epoch from (ends_at - starts_at)) / 60)::int mins from class_sessions where id=$1',
+      [sid],
+    );
+    expect(afterSameTime.mins).toBe(30);
+    expect(new Date(afterSameTime.starts_at).getTime()).toBe(new Date(before.starts_at).getTime());
+
+    // Ubah tarikh/jam bersama tempoh: 30 → 20 minit.
+    const moved = daysAgo(16, 19);
+    await db.query('select move_session($1,$2,$3,$4)', [org, sid, moved, 20]);
+    const afterMove = await one<{ starts_at: string; mins: number }>(
+      'select starts_at, round(extract(epoch from (ends_at - starts_at)) / 60)::int mins from class_sessions where id=$1',
+      [sid],
+    );
+    expect(afterMove.mins).toBe(20);
+    expect(new Date(afterMove.starts_at).getTime()).toBe(new Date(moved).getTime());
+
+    // Tempoh tidak sah ditolak.
+    await expect(
+      db.query('select move_session($1,$2,$3,$4)', [org, sid, moved, 3]),
+    ).rejects.toThrow(/Tempoh sesi tidak sah/);
+  });
+});

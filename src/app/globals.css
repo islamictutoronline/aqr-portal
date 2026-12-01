@@ -2184,7 +2184,9 @@ label {
   .session-when label {
     min-width: 0;
   }
-  .session-when button {
+  .session-when button,
+  .session-when .session-duration,
+  .session-when .session-when-note {
     grid-column: 1 / -1;
   }
 }

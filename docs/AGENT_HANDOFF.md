@@ -2,7 +2,15 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (tiada migrasi)
+## Ubah tempoh sesi (20 / 30 minit) dalam paparan Edit sesi — 1 Disember 2026 (Migrasi 57 perlu dipasang di Supabase)
+
+Permintaan pengguna: tutor kadang-kadang tersalah pilih 20 minit atau 30 minit semasa mendaftar/merekod kelas, jadi mahu tempoh 20/30 minit boleh diubah terus dalam paparan Edit sesi.
+
+- **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`, `setup-all.sql` = 57 migrasi): memperluas `private.move_session` & `public.move_session` dengan parameter pilihan `new_minutes integer default null` (serasi panggilan 3 argumen lama; patuh pencetus kunci bulan `class_sessions_month_lock` kerana memeriksa `ends_at`, serta audit `MOVE`).
+- **UI & Mutasi** (`src/lib/mutations.ts`, `src/components/app.tsx`, `src/app/globals.css`): tambah medan **Tempoh sesi (`30 minit` / `20 minit`)** dalam `SessionEditor` (`.session-when`), papar tempoh pada tajuk kecil kad sesi dan jadual `Kelas telah dilaksanakan`, serta sokong simpan terus melalui **Simpan tempoh** / **Simpan tarikh, jam & tempoh** atau sekali gus ketika menekan **Simpan kehadiran / Simpan perubahan** (termasuk blok berturut-turut). Elaun tutor dan yuran ibu bapa dikira semula automatik daripada `ends_at - starts_at`.
+- **Bukti setempat:** `npm run db:sql` (57 migrasi), `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`175/175`)** termasuk ujian PGlite Migrasi 57 dalam `tests/integration/session-fixes.test.ts`, `build:pages`, `test:pages` **118/118** (desktop & mudah alih).
+
+## Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (dideploy: commit 3b80aaa, Pages run 46644313315, aset index-S2EBhKuS.js; tiada migrasi)
 
 Permintaan pengguna: _"semak code sekali lagi, baiki jangan ada stuck dan bug- pastikan laju semua bahagian dan paparan"_.
 

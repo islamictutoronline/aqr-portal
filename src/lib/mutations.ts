@@ -311,7 +311,11 @@ const schemas = {
     account_holder: z.string().max(120),
     account_number: z.string().max(40),
   }),
-  move_session: z.object({ sid: uuid, new_start: z.iso.datetime({ offset: true }) }),
+  move_session: z.object({
+    sid: uuid,
+    new_start: z.iso.datetime({ offset: true }),
+    new_minutes: z.number().int().min(5).max(240).optional(),
+  }),
   add_program: z.object({ student_id: uuid, program_id: uuid, tutor_id: uuid.optional() }),
   // Tukar program kelas individu: tanpa tarikh = betulkan semua rekod; dengan tarikh = mulai tarikh itu.
   change_program: z.object({ cid: uuid, new_program: uuid, from_date: z.iso.date().nullable() }),

@@ -2,7 +2,13 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026:
+Ubah tempoh sesi (20 / 30 minit) dalam paparan Edit sesi — 1 Disember 2026:
+
+- [x] **Migrasi 57** (`supabase/migrations/202612010057_edit_session_duration.sql`, `setup-all.sql` = 57 migrasi): luaskan `move_session(org, sid, new_start, new_minutes default null)` dengan audit & patuh kunci bulan.
+- [x] **UI & Mutasi** (`src/lib/mutations.ts`, `src/components/app.tsx`, `src/app/globals.css`): medan **Tempoh sesi** (20/30 minit) dalam `SessionEditor`, paparan minit pada tajuk sesi & jadual `Kelas telah dilaksanakan`, simpan melalui **Simpan tempoh** atau sekali gus dengan **Simpan perubahan**.
+- [x] Bukti setempat: `npm run db:sql`, `format:check`, `typecheck`, `lint`, `npm test` **17/17 (`175/175`)**, `build:pages`, `test:pages` **118/118**.
+
+Audit penuh anti-sekat, pembetulan bug & pecutan semua paparan — 1 Disember 2026 (dideploy: commit `3b80aaa`, Pages `#46644313315`):
 
 - [x] Anti-sekat & bug (`portal/client.ts`, `portal/main.tsx`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`, `src/components/app.tsx`): had masa `25 s` pada fetch Supabase, selarikan `aqr.trusted` + lindungi storan Safari, `try/catch/finally` pada `verifyOtpCode` & `request_tutor`, pembersihan cache pada `AccessPending` & segerakkan `aqr.portalCache.v1` pada setiap `/api/data`, kunci PDF `GuardianDelivery` ikut bulan (`${month}:${gid}`), kunci `busy` pada `Tandakan dihantar` & payslip/ZIP, baiki closure `hydrateReports`, serta `Escape`/klik luar pada pratonton laporan.
 - [x] Pecutan semua paparan & eksport (`src/lib/mutations.ts`, `src/lib/student-reports.ts`, `src/lib/payslip.ts`, `src/lib/brand.ts`, `src/lib/reporting.ts`, `src/lib/delivery.ts`, `src/components/*`): keserentakan terhad untuk `month_package`, `generateFamilies`, `prepare`, `approveMany`, `hydrateReports`; cache fon PDF + muat selari logo/fon; indeks O(1) `Map`/`Set` + `useMemo`/`useDeferredValue` pada semua skrin & laporan.
