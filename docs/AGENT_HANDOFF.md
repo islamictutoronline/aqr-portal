@@ -2,7 +2,7 @@
 
 Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Pembetulan punca masih perlahan: bootstrap 1 RPC, pengecilan payload, cache tab & pembetulan O(N²) — 1 Disember 2026 (migrasi 56)
+## Pembetulan punca masih perlahan: bootstrap 1 RPC, pengecilan payload, cache tab & pembetulan O(N²) — 1 Disember 2026 (dideploy: commit df582b6, Pages run 46617850585, aset index-Cl7lMZgO.js; migrasi 56 dipasang)
 
 Aduan pengguna: "semak bug kenapa masih slow" (selepas Migrasi 54). Enam punca sebenar ditemui dan dibaiki:
 
@@ -14,6 +14,7 @@ Aduan pengguna: "semak bug kenapa masih slow" (selepas Migrasi 54). Enam punca s
 6. **Imbasan CPU O(N²) pada setiap klik/ketukan papan kekunci (`src/components/app.tsx`, `src/lib/reporting.ts`)**: `invoiceTotals` (dahulu O(I × (P + A)) tidak dimemo pada setiap render), `programsOf`/`guardianOf`/`billingKids`, `feeRows`, `sessionPayStats` (dipanggil 2× setiap anak), `effectiveAllowance` (`class_rate_overrides`/`tutor_rate_overrides`), `recordedByClass` dan `allowances` (kini hanya dikira pada halaman berkaitan) semuanya diindeks ke `Map`/`WeakMap` O(1) dan dimemo.
 
 - **Bukti setempat:** `npm run db:sql` (56 migrasi), `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail termasuk ujian PGlite `load_portal_bootstrap()` dan tapisan RLS dalam `tests/integration/fast-load.test.ts` + `tests/unit/fast-load.test.ts`), `build:pages`, `test:pages` **116/116**.
+- **Status:** commit `df582b6`; [AQR checks #46617770009](https://github.com/islamictutoronline/aqr-portal/actions/runs/46617770009) dan [AQR GitHub Pages #46617850585](https://github.com/islamictutoronline/aqr-portal/actions/runs/46617850585) **success**; portal sebenar HTTP 200 dengan aset `assets/index-Cl7lMZgO.js` (`load_portal_bootstrap`, `aqr.portalCache.v1`, `/api/report-snapshot`); **Migrasi 56 dipasang pengguna di Supabase (1 Dis, "Success")**. **Belum:** ujian beban sebenar (cth. 40 tutor serentak) pada pelayan Supabase sebenar.
 
 ## Pembersihan AI slop, permudahan UI/UX Admin & Tutor, pembetulan bug, dan kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (dideploy: commit c926516, Pages run 46613316923, aset index-Dppk65IY.js / index-ChIMNMV_.css; migrasi 55 dipasang)
 

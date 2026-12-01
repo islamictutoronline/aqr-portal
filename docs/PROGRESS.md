@@ -2,12 +2,12 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Pembetulan punca masih perlahan (bootstrap 1 RPC, pengecilan payload, cache tab & O(N²)) — 1 Disember 2026 (migrasi 56):
+Pembetulan punca masih perlahan (bootstrap 1 RPC, pengecilan payload, cache tab & O(N²)) — 1 Disember 2026 (dideploy: commit `df582b6`, Pages `#46617850585`, migrasi 56 dipasang):
 
 - [x] **Migrasi 56** (`supabase/migrations/202612010056_ultra_fast_bootstrap.sql`, `setup-all.sql` = 56 migrasi): 1 RPC `load_portal_bootstrap()` menggabungkan konteks + data dalam 1 permintaan, tapisan `load_portal_data` membuang sesi `scheduled` jauh ke hadapan / `cancelled` / `retracted` / jadual tidak diguna / `snapshot` laporan arkib >2 bulan (dimuat malas melalui `/api/report-snapshot`).
 - [x] **Klien & startup** (`portal/main.tsx`, `portal/client.ts`, `src/lib/data.ts`): baiki bug muat berganda `SIGNED_IN`, logo tidak menyekat render (`resolveLogoUrl` di latar), cache tab `sessionStorage` (`aqr.portalCache.v1`, dipadam pada log keluar), dan hentikan muat semula penuh kali kedua oleh `extend_schedule`.
 - [x] **CPU UI O(N²) → O(1)** (`src/components/app.tsx`, `src/lib/reporting.ts`): indeks `Map`/`WeakMap` dan `useMemo` bagi `invoiceTotals`, `invoiceBalanceMap`, `programsOf`, `guardianOf`, `billingKids`, `feesMemo`, `payStatsOf`, `recordedByClass`, `effectiveAllowance`, serta tapisan `allowances` ikut halaman.
-- [x] Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail, termasuk `load_portal_bootstrap()` PGlite), `build:pages`, `test:pages` **116/116**.
+- [x] Bukti setempat & deploy: `format:check`, `typecheck`, `lint`, `npm test` (17/17 fail, termasuk `load_portal_bootstrap()` PGlite), `build:pages`, `test:pages` **116/116**. Commit `df582b6`, AQR checks `#46617770009` & Pages `#46617850585` **success**, portal sebenar HTTP 200 (`assets/index-Cl7lMZgO.js`), Migrasi 56 dipasang di Supabase (1 Dis, "Success").
 
 Pembersihan AI slop, permudahan UX Admin/Tutor, pembetulan bug & kadar Fardhu Ain Dewasa (Yuran RM20 / Elaun RM18) — 1 Disember 2026 (dideploy: commit `c926516`, Pages `#46613316923`, migrasi 55 dipasang):
 
