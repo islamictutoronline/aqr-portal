@@ -5,7 +5,14 @@ import { Dataset } from '../src/lib/core';
 import { demoData } from '../src/lib/demo';
 import { loadData } from '../src/lib/data';
 import { installTransport } from '../src/lib/transport';
-import { db, configured, getContext, staticTransport, AccessPending } from './client';
+import {
+  db,
+  configured,
+  getContext,
+  clearContextCache,
+  staticTransport,
+  AccessPending,
+} from './client';
 import '@fontsource/plus-jakarta-sans/400.css';
 import '@fontsource/plus-jakarta-sans/500.css';
 import '@fontsource/plus-jakarta-sans/600.css';
@@ -107,18 +114,19 @@ function Root() {
         pendingUser = session.user.id;
         // Sedang memuatkan akaun: papar skrin muat, bukan borang pendaftaran tutor.
         if (!background) setLoading(true);
-        const attempt = async () => {
-          const ctx = await getContext();
+        const attempt = async (user?: typeof session.user | null, force = false) => {
+          const ctx = await getContext(user, force);
           return { ctx, data: await loadData(ctx) };
         };
         let got: Loaded;
         try {
-          got = await attempt();
+          got = await attempt(session.user, false);
         } catch (e) {
           // Cuba sekali lagi selepas memperbaharui token (iPad/telefon: token lama atau talian goyah).
           if (e instanceof AccessPending) throw e;
-          await db.auth.refreshSession().catch(() => undefined);
-          got = await attempt();
+          clearContextCache();
+          const refreshed = await db.auth.refreshSession().catch(() => undefined);
+          got = await attempt(refreshed?.data?.session?.user ?? null, true);
         }
         if (alive && gen === generation) {
           lastLoad = Date.now();
@@ -148,6 +156,7 @@ function Root() {
       if (event === 'SIGNED_OUT') {
         generation++;
         lastUser = '';
+        clearContextCache();
         setLoaded(null);
         setSigned(false);
         setFailed('');

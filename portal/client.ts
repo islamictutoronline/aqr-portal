@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type User } from '@supabase/supabase-js';
 import { Role, passwordProblem } from '../src/lib/core';
 import { loadData } from '../src/lib/data';
 import { executeMutation } from '../src/lib/mutations';
@@ -30,12 +30,41 @@ export const db = createClient(url || 'https://unconfigured.supabase.co', key ||
 });
 // Akaun benar-benar belum diluluskan / belum dipautkan (bukan ralat sambungan): papar borang permohonan.
 export class AccessPending extends Error {}
-export async function getContext() {
+export type PortalContext = {
+  db: typeof db;
+  org: string;
+  role: Role;
+  name: string;
+  staffId: string | undefined;
+  guardianId: string | undefined;
+  passwordSet: boolean;
+  mustChangePassword: boolean;
+};
+// Cache konteks dalam memori tab (mengikut user.id) supaya setiap simpan/muat semula tidak
+// mengulangi 3–5 permintaan berjujukan (getUser → staff_profiles → staff_memberships).
+// Keselamatan kekal dikawal oleh JWT + RLS pada pelayan bagi setiap pertanyaan/RPC.
+let cachedCtx: { userId: string; ctx: PortalContext } | null = null;
+let ctxInFlight: Promise<PortalContext> | null = null;
+export function clearContextCache() {
+  cachedCtx = null;
+  ctxInFlight = null;
+}
+async function resolveUser(knownUser?: User | null, force = false): Promise<User> {
+  if (knownUser) return knownUser;
+  if (!force) {
+    const {
+      data: { session },
+    } = await db.auth.getSession();
+    if (session?.user) return session.user;
+  }
   const {
     data: { user },
     error,
   } = await db.auth.getUser();
   if (error || !user) throw new Error('Sila log masuk.');
+  return user;
+}
+async function fetchContext(user: User): Promise<PortalContext> {
   // Ralat pertanyaan (sambungan perlahan, token tamat) TIDAK boleh dianggap "bukan staf" — dahulu ia
   // memaparkan borang pendaftaran tutor kepada pemilik/admin.
   const { data: profile, error: profileError } = await db
@@ -90,10 +119,35 @@ export async function getContext() {
     mustChangePassword: false,
   };
 }
+export async function getContext(knownUser?: User | null, force = false): Promise<PortalContext> {
+  const user = await resolveUser(knownUser, force);
+  if (!force && cachedCtx && cachedCtx.userId === user.id) {
+    return {
+      ...cachedCtx.ctx,
+      passwordSet: Boolean(user.user_metadata?.password_set),
+      mustChangePassword:
+        cachedCtx.ctx.role === 'guardian'
+          ? false
+          : Boolean(user.user_metadata?.must_change_password),
+    };
+  }
+  if (!force && ctxInFlight) return ctxInFlight;
+  const run = fetchContext(user)
+    .then((ctx) => {
+      cachedCtx = { userId: user.id, ctx };
+      return ctx;
+    })
+    .finally(() => {
+      if (ctxInFlight === run) ctxInFlight = null;
+    });
+  ctxInFlight = run;
+  return run;
+}
 export async function staticTransport(input: string, init?: RequestInit) {
   try {
     const path = new URL(input, window.location.origin).pathname;
     if (path === '/api/logout') {
+      clearContextCache();
       const { error } = await db.auth.signOut({ scope: 'local' });
       if (error) throw error;
       return Response.json({ saved: true });
@@ -109,9 +163,12 @@ export async function staticTransport(input: string, init?: RequestInit) {
         // token dan cuba sekali lagi (pangkalan data menolak sebelum apa-apa disimpan).
         const code = (e as { code?: string }).code;
         if (!['PGRST301', 'PGRST303', '42501'].includes(String(code))) throw e;
-        const { error } = await db.auth.refreshSession();
+        clearContextCache();
+        const { data: refreshed, error } = await db.auth.refreshSession();
         if (error) throw new Error('Sesi log masuk tamat. Sila log masuk semula.');
-        return Response.json(await executeMutation(await getContext(), input));
+        return Response.json(
+          await executeMutation(await getContext(refreshed.session?.user, true), input),
+        );
       }
     }
     if (path === '/api/password') {
@@ -126,6 +183,7 @@ export async function staticTransport(input: string, init?: RequestInit) {
         data: { password_set: true, must_change_password: false },
       });
       if (error) throw new Error('Kata laluan tidak dapat disimpan. Cuba log masuk semula.');
+      clearContextCache();
       return Response.json({ saved: true });
     }
     if (path === '/api/google/status')

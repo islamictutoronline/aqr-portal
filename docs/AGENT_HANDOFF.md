@@ -1,6 +1,31 @@
 # Konteks serahan agen — AQR
 
-Kemas kini: 20 November 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+
+## Pemuatan data pantas (1 RPC + indeks DB + cache konteks + indeks memori) — 1 Disember 2026 (migrasi 54 dipasang pengguna)
+
+Aduan pengguna: pemuatan data sangat perlahan ("data loading sangat perlahan — semak dan selesaikan masalah").
+
+Punca utama yang ditemui dalam kod dan skema:
+
+1. **~48 permintaan HTTP PostgREST serentak pada setiap muat & setiap simpan** (`src/lib/data.ts`): `loadData` menembak 48 pertanyaan jadual serentak (termasuk jadual tidak dipakai serta 15–19 jadual yang sentiasa kosong oleh RLS bagi tutor/penjaga), memadatkan kolam sambungan PostgREST, menambah gelung paginasi 1,000 baris, dan memanggil `createSignedUrl` logo setiap kali.
+2. **Penilaian fungsi RLS `SECURITY DEFINER` per baris + 29 indeks hilang**: fungsi seperti `can_session`, `can_student`, `has_role`, `tutor_reads_class` dipanggil berulang kali bagi setiap baris tanpa indeks pada lajur hubungan (`enrollments`, `class_tutors`, `class_sessions`, `attendance`, `invoice_items`, `payment_sessions`, dll.).
+3. **Permintaan auth/profil berulang** (`portal/client.ts`, `portal/main.tsx`): `getContext()` membuat 3–5 permintaan berjujukan (`auth.getUser` → `staff_profiles` → `staff_memberships` / penjaga) pada setiap `/api/mutate` dan `/api/data` (menjadikan satu simpan kehadiran ~54 permintaan HTTP).
+4. **Muat berganda pada permulaan daripada `extend_schedule`** (`src/components/app.tsx`): dijalankan setiap kali halaman dibuka tanpa had harian dan menggunakan gelung PL/pgSQL harian untuk setiap kelas; apabila 1 sesi dijana (cth. 1 haribulan baharu), ia memuat semula semua 48 jadual buat kali kedua.
+5. **Pengiraan render O(N²)** (`src/components/app.tsx`, `src/lib/billing.ts`, `src/lib/monthly-quota.ts`): `buildReport` dan `allowanceRows` dijalankan walaupun di halaman lain; `quotaUsed`/`quotaCarry`/`studentCarry`/`sessionPayStats` mengimbas penuh `class_sessions`, `attendance` dan `invoices` serta memformat `klDay` bagi setiap murid pada setiap render.
+
+Penyelesaian yang dilaksanakan:
+
+- **Migrasi 54** `supabase/migrations/202612010054_fast_portal_load.sql` (`setup-all.sql` = 54 migrasi):
+  - `private.load_portal_data(org)` / `public.load_portal_data(org)`: memuatkan semua data portal mengikut peranan (`owner`/`admin`, `tutor`, `guardian`) dalam **1 panggilan RPC JSONB**, menyelesaikan peranan dan set ID dibenarkan sekali sahaja dengan pariti penuh RLS.
+  - 29 indeks `CREATE INDEX IF NOT EXISTS` pada lajur hubungan/carian utama.
+  - `private.extend_schedule(org)` ditulis semula berasaskan set (1 penyataan SQL) dan melangkau kelas fleksibel.
+- **`src/lib/data.ts`**: memanggil `load_portal_data` dahulu (1 permintaan); jika migrasi 54 belum dipasang (`PGRST202`), beralih automatik ke sandaran pantas yang melangkau jadual tidak diguna dan jadual tiada akses mengikut `role`, mengehadkan keserentakan kepada 8, serta mencache URL bertandatangan logo selama 45 minit.
+- **`portal/client.ts` & `portal/main.tsx`**: cache `getContext` dalam memori tab mengikut `user.id` (dibersihkan pada `SIGNED_OUT`, tukar kata laluan, atau cuba semula token), dan menggunakan `session.user` daripada `getSession()` tanpa pusingan `auth.getUser()` berulang.
+- **`src/components/app.tsx`**: `extend_schedule` dihadkan sekali sehari per peranan+staf (`localStorage`) dan ditangguhkan 1.5 s; `report` hanya dikira pada tab `reports`; `allowances` dilangkau bagi penjaga; `monthlySessions` dimemo.
+- **`src/lib/billing.ts` & `src/lib/monthly-quota.ts`**: pengindeksan O(1) menggunakan `WeakMap<Dataset, Index>` dengan semakan cap panjang tatasusunan + pemecahan rujukan pada mutasi demo, serta memo `studentCarry`.
+- **Bukti setempat:** `npm test` **171/171** (baharu: `tests/integration/fast-load.test.ts` 5 ujian PGlite mengesahkan pariti 100% RLS semua 48 jadual bagi `owner`/`tutor`/`guardian`, penolakan 42501 orang luar dan `extend_schedule`; `tests/unit/fast-load.test.ts` 3 ujian RPC/sandaran/cache), `test:pages` **110/110**, `typecheck`, `lint`, `format:check`, `build:pages`, `build` (Next.js).
+- **Status:** migrasi 54 dipasang pengguna di Supabase (1 Dis, "Success"); sedia untuk push & deploy GitHub Pages. **Belum:** ujian masa muat sebenar pada Supabase/peranti pengguna selepas deploy.
 
 ## Log masuk iPad dan 2–3 sesi sehari — 24 November 2026 (dideploy: commit 7a000c5, Pages run 45316121158, aset index-wcMP9ENQ.js; tiada migrasi)
 
@@ -11,6 +36,7 @@ Aduan pengguna (pemilik): log masuk iPad ~10 minit, kadang-kadang OTP, kemudian 
 - Disahkan dengan pelayan Vite + Supabase palsu (laluan Playwright): ralat 503 → skrin Cuba semula (tiada borang pendaftaran, refresh dicuba sekali); 20 s lambat → skrin muat + mesej perlahan; pengguna tanpa staf/penjaga → borang pendaftaran tutor kekal. Belum diuji pada Supabase/iPad sebenar.
 
 2–3 sesi sehari (permintaan pelajar/ibu bapa):
+
 - Borang **Rekod kelas baharu**: medan **Bilangan sesi** (1 / 2 / 3 berturut-turut). `after` mencipta sesi seterusnya (mula + k × tempoh); `sessionBlock` menyimpan masa mula blok; editor sesi pertama menerima `linked` dan memaparkan `.block-banner`; Simpan merekod kehadiran/penilaian yang sama untuk setiap sesi blok; sesi melebihi kuota ditanda `extra_session` selepas pengesahan ("Blok N sesi ini menjadikan …").
 - `Dialog.check` kini ikut tarikh **dan** masa: masa bertindih = amaran keras (Ubah rekod itu / Tukar tarikh/jam); hari sama masa lain = amaran lembut "Ini kelas ke-N hari ini?" dengan butang **Ya, rekod kelas ke-N** (`DialogWarning.proceedLabel`, `submitDialog`).
 - Pangkalan data sudah membenarkan beberapa sesi sehari; tiada migrasi.

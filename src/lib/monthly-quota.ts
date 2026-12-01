@@ -7,17 +7,87 @@ import { primaryClass, studentCarry } from './billing';
 export const countsTowardQuota = (status: unknown) =>
   CHARGEABLE_ATTENDANCE.includes(String(status));
 
+const pairKey = (a: unknown, b: unknown) => `${String(a)}\0${String(b)}`;
+
+type QuotaIndex = {
+  stamp: string;
+  classesById: Map<unknown, Row>;
+  schedulesByClass: Map<unknown, Row[]>;
+  firstStudentByClass: Map<unknown, unknown>;
+  sessionsById: Map<unknown, Row>;
+  countedByClassMonth: Map<string, Set<unknown>>;
+  closuresByStaffMonth: Map<string, Row>;
+};
+const quotaIndexCache = new WeakMap<Dataset, QuotaIndex>();
+
+const quotaStamp = (data: Dataset) =>
+  `${data.classes?.length ?? 0}:${data.class_schedules?.length ?? 0}:${data.enrollments?.length ?? 0}:${data.attendance?.length ?? 0}:${data.class_sessions?.length ?? 0}:${data.tutor_month_closures?.length ?? 0}`;
+
+function getQuotaIndex(data: Dataset): QuotaIndex {
+  const stamp = quotaStamp(data);
+  const cached = quotaIndexCache.get(data);
+  if (cached && cached.stamp === stamp) return cached;
+
+  const classesById = new Map((data.classes ?? []).map((c) => [c.id, c] as [unknown, Row]));
+  const schedulesByClass = new Map<unknown, Row[]>();
+  for (const r of data.class_schedules ?? []) {
+    const list = schedulesByClass.get(r.class_id);
+    if (list) list.push(r);
+    else schedulesByClass.set(r.class_id, [r]);
+  }
+  const firstStudentByClass = new Map<unknown, unknown>();
+  for (const e of data.enrollments ?? []) {
+    if (!firstStudentByClass.has(e.class_id)) firstStudentByClass.set(e.class_id, e.student_id);
+  }
+  const chargeableSessions = new Set<unknown>();
+  for (const a of data.attendance ?? []) {
+    if (CHARGEABLE_ATTENDANCE.includes(String(a.status))) chargeableSessions.add(a.session_id);
+  }
+  const sessionsById = new Map<unknown, Row>();
+  const countedByClassMonth = new Map<string, Set<unknown>>();
+  for (const s of data.class_sessions ?? []) {
+    sessionsById.set(s.id, s);
+    if (!['cancelled', 'rescheduled'].includes(String(s.status)) && chargeableSessions.has(s.id)) {
+      const key = pairKey(s.class_id, klDay(String(s.starts_at)).slice(0, 7));
+      let set = countedByClassMonth.get(key);
+      if (!set) {
+        set = new Set();
+        countedByClassMonth.set(key, set);
+      }
+      set.add(s.id);
+    }
+  }
+  const closuresByStaffMonth = new Map<string, Row>();
+  for (const k of data.tutor_month_closures ?? []) {
+    const key = pairKey(k.staff_id, k.period);
+    if (!closuresByStaffMonth.has(key)) closuresByStaffMonth.set(key, k);
+  }
+
+  const index: QuotaIndex = {
+    stamp,
+    classesById,
+    schedulesByClass,
+    firstStudentByClass,
+    sessionsById,
+    countedByClassMonth,
+    closuresByStaffMonth,
+  };
+  quotaIndexCache.set(data, index);
+  return index;
+}
+
 // Kuota asas kelas. Tanpa nilai tersimpan: 4 × slot mingguan yang masih aktif.
 export function baseQuota(
   data: Dataset,
   classId: unknown,
   today = klDay(new Date().toISOString()),
 ) {
-  const cls = (data.classes ?? []).find((c) => c.id === classId);
+  const idx = getQuotaIndex(data);
+  const cls = idx.classesById.get(classId);
   const stored = Number(cls?.sessions_per_month);
   if (stored > 0) return stored;
-  const slots = (data.class_schedules ?? []).filter(
-    (r) => r.class_id === classId && (!r.effective_to || String(r.effective_to) >= today),
+  const slots = (idx.schedulesByClass.get(classId) ?? []).filter(
+    (r) => !r.effective_to || String(r.effective_to) >= today,
   ).length;
   return 4 * Math.min(7, Math.max(1, slots));
 }
@@ -28,9 +98,10 @@ export function prevMonth(month: string) {
   return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
 }
 export function quotaCarry(data: Dataset, classId: unknown, month: string): number {
-  const cls = (data.classes ?? []).find((c) => c.id === classId);
+  const idx = getQuotaIndex(data);
+  const cls = idx.classesById.get(classId);
   if (cls?.mode !== 'one_to_one') return 0;
-  const student = (data.enrollments ?? []).find((e) => e.class_id === classId)?.student_id;
+  const student = idx.firstStudentByClass.get(classId);
   if (!student || primaryClass(data, student) !== classId) return 0;
   return studentCarry(data, student, month);
 }
@@ -40,24 +111,14 @@ export function classQuota(data: Dataset, classId: unknown, month: string) {
 }
 // Sesi kelas dalam bulan (YYYY-MM, tarikh KL) yang sudah dikira dalam kuota, kecuali sesi `skip`.
 export function quotaUsed(data: Dataset, classId: unknown, month: string, skip?: unknown) {
-  const counted = new Set(
-    (data.attendance ?? [])
-      .filter((a) => CHARGEABLE_ATTENDANCE.includes(String(a.status)))
-      .map((a) => a.session_id),
-  );
-  return (data.class_sessions ?? []).filter(
-    (s) =>
-      s.class_id === classId &&
-      s.id !== skip &&
-      !['cancelled', 'rescheduled'].includes(String(s.status)) &&
-      klDay(String(s.starts_at)).slice(0, 7) === month &&
-      counted.has(s.id),
-  ).length;
+  const set = getQuotaIndex(data).countedByClassMonth.get(pairKey(classId, month));
+  if (!set) return 0;
+  return skip !== undefined && set.has(skip) ? set.size - 1 : set.size;
 }
 // Mesej jika rekod kehadiran ini melebihi kuota bulan sesi; null jika dibenarkan.
 export function quotaProblem(data: Dataset, sessionId: unknown, status: string) {
   if (!CHARGEABLE_ATTENDANCE.includes(status)) return null;
-  const s = (data.class_sessions ?? []).find((x) => x.id === sessionId);
+  const s = getQuotaIndex(data).sessionsById.get(sessionId);
   if (!s || s.extra) return null;
   const month = klDay(String(s.starts_at)).slice(0, 7);
   const quota = classQuota(data, s.class_id, month);
@@ -66,9 +127,7 @@ export function quotaProblem(data: Dataset, sessionId: unknown, status: string) 
   return `Kuota ${quota} sesi sebulan bagi bulan ${m}/${y} sudah penuh. Tandakan Cuti bermaklum, atau rekod sebagai sesi tambahan.`;
 }
 export function monthClosure(data: Dataset, staffId: unknown, month: string) {
-  return (data.tutor_month_closures ?? []).find(
-    (k) => k.staff_id === staffId && k.period === month,
-  );
+  return getQuotaIndex(data).closuresByStaffMonth.get(pairKey(staffId, month));
 }
 // Butang Selesai dibuka pada hari terakhir bulan dan kekal boleh ditekan pada bulan berikutnya.
 export function closeOpensOn(month: string) {

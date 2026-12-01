@@ -4,28 +4,143 @@ import { classRateOverride, feeRows, CHARGEABLE_ATTENDANCE } from './reporting';
 // session_invoice_for / record_family_payment.
 
 const sum = (rows: Row[], key = 'sessions') => rows.reduce((n, r) => n + Number(r[key] || 0), 0);
-const verified = (data: Dataset, pid: unknown) =>
-  (data.payments ?? []).find((p) => p.id === pid)?.status === 'verified';
+const pairKey = (a: unknown, b: unknown) => `${String(a)}\0${String(b)}`;
+
+type BillingIndex = {
+  stamp: string;
+  verifiedPayments: Set<unknown>;
+  paymentSessionsByInvoice: Map<unknown, Row[]>;
+  itemsByInvoiceStudent: Map<string, Row[]>;
+  invoicesByStudentMonth: Map<string, Row[]>;
+  heldByStudentMonth: Map<string, number>;
+  creditsByStudent: Map<unknown, Row[]>;
+  creditUsesByStudent: Map<unknown, Row[]>;
+  primaryClassByStudent: Map<unknown, unknown>;
+  classesById: Map<unknown, Row>;
+  programsById: Map<unknown, Row>;
+  scheduleMinutesByClass: Map<unknown, number>;
+  carryMemo: Map<string, number>;
+};
+const billingIndexCache = new WeakMap<Dataset, BillingIndex>();
+
+const billingStamp = (data: Dataset) =>
+  `${data.payments?.length ?? 0}:${data.payment_sessions?.length ?? 0}:${data.invoice_items?.length ?? 0}:${data.invoices?.length ?? 0}:${data.class_sessions?.length ?? 0}:${data.attendance?.length ?? 0}:${data.session_credits?.length ?? 0}:${data.session_credit_uses?.length ?? 0}:${data.enrollments?.length ?? 0}`;
+
+function pushTo<K>(map: Map<K, Row[]>, key: K, row: Row) {
+  const list = map.get(key);
+  if (list) list.push(row);
+  else map.set(key, [row]);
+}
+
+function getBillingIndex(data: Dataset): BillingIndex {
+  const stamp = billingStamp(data);
+  const cached = billingIndexCache.get(data);
+  if (cached && cached.stamp === stamp) return cached;
+
+  const verifiedPayments = new Set<unknown>();
+  for (const p of data.payments ?? []) if (p.status === 'verified') verifiedPayments.add(p.id);
+
+  const paymentSessionsByInvoice = new Map<unknown, Row[]>();
+  for (const ps of data.payment_sessions ?? []) pushTo(paymentSessionsByInvoice, ps.invoice_id, ps);
+
+  const itemsByInvoiceStudent = new Map<string, Row[]>();
+  const studentsByInvoice = new Map<unknown, Set<unknown>>();
+  for (const x of data.invoice_items ?? []) {
+    pushTo(itemsByInvoiceStudent, pairKey(x.invoice_id, x.student_id), x);
+    let set = studentsByInvoice.get(x.invoice_id);
+    if (!set) {
+      set = new Set();
+      studentsByInvoice.set(x.invoice_id, set);
+    }
+    set.add(x.student_id);
+  }
+
+  const invoicesByStudentMonth = new Map<string, Row[]>();
+  for (const inv of data.invoices ?? []) {
+    if (['void', 'draft'].includes(String(inv.status))) continue;
+    const students = studentsByInvoice.get(inv.id);
+    if (!students) continue;
+    for (const sid of students) pushTo(invoicesByStudentMonth, pairKey(sid, inv.period), inv);
+  }
+
+  const completedSessionMonth = new Map<unknown, string>();
+  for (const s of data.class_sessions ?? []) {
+    if (s.status === 'completed')
+      completedSessionMonth.set(s.id, klDay(String(s.starts_at)).slice(0, 7));
+  }
+  const heldByStudentMonth = new Map<string, number>();
+  for (const a of data.attendance ?? []) {
+    if (!CHARGEABLE_ATTENDANCE.includes(String(a.status))) continue;
+    const m = completedSessionMonth.get(a.session_id);
+    if (!m) continue;
+    const k = pairKey(a.student_id, m);
+    heldByStudentMonth.set(k, (heldByStudentMonth.get(k) ?? 0) + 1);
+  }
+
+  const creditsByStudent = new Map<unknown, Row[]>();
+  for (const c of data.session_credits ?? []) pushTo(creditsByStudent, c.student_id, c);
+
+  const creditUsesByStudent = new Map<unknown, Row[]>();
+  for (const u of data.session_credit_uses ?? []) pushTo(creditUsesByStudent, u.student_id, u);
+
+  const enrollmentsByStudent = new Map<unknown, Row[]>();
+  for (const e of data.enrollments ?? []) {
+    if (e.status === 'active') pushTo(enrollmentsByStudent, e.student_id, e);
+  }
+  const primaryClassByStudent = new Map<unknown, unknown>();
+  for (const [sid, list] of enrollmentsByStudent) {
+    list.sort(
+      (a, b) =>
+        String(a.starts_on).localeCompare(String(b.starts_on)) ||
+        String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')),
+    );
+    if (list[0]) primaryClassByStudent.set(sid, list[0].class_id);
+  }
+
+  const classesById = new Map((data.classes ?? []).map((c) => [c.id, c] as [unknown, Row]));
+  const programsById = new Map((data.programs ?? []).map((p) => [p.id, p] as [unknown, Row]));
+  const scheduleMinutesByClass = new Map<unknown, number>();
+  for (const r of data.class_schedules ?? []) {
+    if (!scheduleMinutesByClass.has(r.class_id))
+      scheduleMinutesByClass.set(r.class_id, Number(r.duration_minutes || 30));
+  }
+
+  const index: BillingIndex = {
+    stamp,
+    verifiedPayments,
+    paymentSessionsByInvoice,
+    itemsByInvoiceStudent,
+    invoicesByStudentMonth,
+    heldByStudentMonth,
+    creditsByStudent,
+    creditUsesByStudent,
+    primaryClassByStudent,
+    classesById,
+    programsById,
+    scheduleMinutesByClass,
+    carryMemo: new Map(),
+  };
+  billingIndexCache.set(data, index);
+  return index;
+}
 
 // Baki kredit sesi seorang murid, boleh dihadkan kepada kredit sehingga bulan tertentu.
 export function creditBalance(data: Dataset, studentId: unknown, upto?: string, skipUse?: string) {
-  const credits = (data.session_credits ?? []).filter(
-    (c) => c.student_id === studentId && (!upto || String(c.period) <= upto),
+  const idx = getBillingIndex(data);
+  const credits = (idx.creditsByStudent.get(studentId) ?? []).filter(
+    (c) => !upto || String(c.period) <= upto,
   );
-  const uses = (data.session_credit_uses ?? []).filter(
-    (u) => u.student_id === studentId && u.period !== skipUse,
-  );
+  const uses = (idx.creditUsesByStudent.get(studentId) ?? []).filter((u) => u.period !== skipUse);
   return sum(credits) - sum(uses);
 }
 
 // Sesi dan amaun (sen) yang sudah dibayar bagi seorang anak pada satu invois (sama seperti
 // private.child_invoice_paid). Invois dibayar penuh tanpa baris sesi = semua sesinya dibayar.
 export function childInvoicePaid(data: Dataset, inv: Row, studentId: unknown) {
-  const items = (data.invoice_items ?? []).filter(
-    (x) => x.invoice_id === inv.id && x.student_id === studentId,
-  );
-  const any = (data.payment_sessions ?? []).some((r) => r.invoice_id === inv.id);
-  if (inv.status === 'paid' && !any)
+  const idx = getBillingIndex(data);
+  const items = idx.itemsByInvoiceStudent.get(pairKey(inv.id, studentId)) ?? [];
+  const invPs = idx.paymentSessionsByInvoice.get(inv.id);
+  if (inv.status === 'paid' && !invPs?.length)
     return {
       sessions: sum(items, 'quantity'),
       amount: items.reduce(
@@ -33,27 +148,21 @@ export function childInvoicePaid(data: Dataset, inv: Row, studentId: unknown) {
         0,
       ),
     };
-  const rows = (data.payment_sessions ?? []).filter(
-    (r) => r.invoice_id === inv.id && r.student_id === studentId && verified(data, r.payment_id),
+  const rows = (invPs ?? []).filter(
+    (r) => r.student_id === studentId && idx.verifiedPayments.has(r.payment_id),
   );
   return { sessions: sum(rows), amount: sum(rows, 'amount_sen') };
 }
 const monthInvoices = (data: Dataset, studentId: unknown, month: string) =>
-  (data.invoices ?? []).filter(
-    (i) =>
-      i.period === month &&
-      !['void', 'draft'].includes(String(i.status)) &&
-      (data.invoice_items ?? []).some((x) => x.invoice_id === i.id && x.student_id === studentId),
-  );
+  getBillingIndex(data).invoicesByStudentMonth.get(pairKey(studentId, month)) ?? [];
 // Baki (sen) seorang anak dalam invois bulan itu.
 export function childOwed(data: Dataset, studentId: unknown, month: string) {
+  const idx = getBillingIndex(data);
   return monthInvoices(data, studentId, month).reduce((n, inv) => {
-    const value = (data.invoice_items ?? [])
-      .filter((x) => x.invoice_id === inv.id && x.student_id === studentId)
-      .reduce(
-        (v, x) => v + (Number(x.total_sen) || Number(x.quantity) * Number(x.unit_price_sen)),
-        0,
-      );
+    const value = (idx.itemsByInvoiceStudent.get(pairKey(inv.id, studentId)) ?? []).reduce(
+      (v, x) => v + (Number(x.total_sen) || Number(x.quantity) * Number(x.unit_price_sen)),
+      0,
+    );
     return n + Math.max(0, value - childInvoicePaid(data, inv, studentId).amount);
   }, 0);
 }
@@ -61,16 +170,13 @@ export function childOwed(data: Dataset, studentId: unknown, month: string) {
 export type SessionPay = { recorded: number; paid: number; unpaid: number; credit: number };
 // Kotak "sesi dibayar" seorang murid bagi sebulan.
 export function sessionPayStats(data: Dataset, studentId: unknown, month: string): SessionPay {
+  const idx = getBillingIndex(data);
   const recorded = sessionsHeld(data, studentId, month);
   let paid = monthInvoices(data, studentId, month).reduce(
     (n, inv) => n + childInvoicePaid(data, inv, studentId).sessions,
     0,
   );
-  paid += sum(
-    (data.session_credit_uses ?? []).filter(
-      (u) => u.student_id === studentId && u.period === month,
-    ),
-  );
+  paid += sum((idx.creditUsesByStudent.get(studentId) ?? []).filter((u) => u.period === month));
   paid = Math.min(paid, recorded);
   return {
     recorded,
@@ -82,28 +188,16 @@ export function sessionPayStats(data: Dataset, studentId: unknown, month: string
 
 // Sesi direkod (dicaj) seorang murid bagi sebulan.
 export function sessionsHeld(data: Dataset, studentId: unknown, month: string) {
-  const done = new Map(
-    (data.class_sessions ?? [])
-      .filter((s) => s.status === 'completed' && klDay(String(s.starts_at)).slice(0, 7) === month)
-      .map((s) => [s.id, s] as [unknown, Row]),
-  );
-  return (data.attendance ?? []).filter(
-    (a) =>
-      a.student_id === studentId &&
-      done.has(a.session_id) &&
-      CHARGEABLE_ATTENDANCE.includes(String(a.status)),
-  ).length;
+  return getBillingIndex(data).heldByStudentMonth.get(pairKey(studentId, month)) ?? 0;
 }
 // Sesi dibayar bagi sebulan: sesi dalam bayaran invois bulan itu + kredit yang dibeli bulan itu.
 export function sessionsPaid(data: Dataset, studentId: unknown, month: string) {
+  const idx = getBillingIndex(data);
   return (
     monthInvoices(data, studentId, month).reduce(
       (n, inv) => n + childInvoicePaid(data, inv, studentId).sessions,
       0,
-    ) +
-    sum(
-      (data.session_credits ?? []).filter((c) => c.student_id === studentId && c.period === month),
-    )
+    ) + sum((idx.creditsByStudent.get(studentId) ?? []).filter((c) => c.period === month))
   );
 }
 // Sesi ganti (migrasi 52): sudah dibayar bulan lepas tetapi belum dilaksanakan, dibawa ke bulan ini.
@@ -117,32 +211,31 @@ export function studentCarry(data: Dataset, studentId: unknown, month: string): 
   const from = String(data.organizations?.[0]?.quota_carry_from || CARRY_FROM);
   const prev = prevOf(month);
   if (prev < from) return 0;
-  return Math.max(
+  const idx = getBillingIndex(data);
+  const memoKey = pairKey(studentId, month);
+  const hit = idx.carryMemo.get(memoKey);
+  if (hit !== undefined) return hit;
+  const val = Math.max(
     0,
     studentCarry(data, studentId, prev) +
       sessionsPaid(data, studentId, prev) -
       sessionsHeld(data, studentId, prev),
   );
+  idx.carryMemo.set(memoKey, val);
+  return val;
 }
 // Kelas utama murid: pendaftaran aktif terawal.
 export function primaryClass(data: Dataset, studentId: unknown) {
-  return (data.enrollments ?? [])
-    .filter((e) => e.student_id === studentId && e.status === 'active')
-    .sort(
-      (a, b) =>
-        String(a.starts_on).localeCompare(String(b.starts_on)) ||
-        String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')),
-    )[0]?.class_id;
+  return getBillingIndex(data).primaryClassByStudent.get(studentId);
 }
 // Harga sesi kelas (kadar khas kelas, jika tidak kadar program + tempoh jadual).
 export function classFee(data: Dataset, classId: unknown, day: string) {
   const override = classRateOverride(data, classId, day).fee_sen;
   if (override != null) return override;
-  const cls = (data.classes ?? []).find((c) => c.id === classId);
-  const code = (data.programs ?? []).find((p) => p.id === cls?.program_id)?.code;
-  const minutes = Number(
-    (data.class_schedules ?? []).find((r) => r.class_id === classId)?.duration_minutes || 30,
-  );
+  const idx = getBillingIndex(data);
+  const cls = idx.classesById.get(classId);
+  const code = idx.programsById.get(cls?.program_id)?.code;
+  const minutes = idx.scheduleMinutesByClass.get(classId) ?? 30;
   const stored = data.program_fee_rates ?? [];
   const rates = (stored.length
     ? stored
@@ -200,6 +293,7 @@ export function demoSessionInvoices(
     next.session_credit_uses = next.session_credit_uses.filter(
       (u) => !(u.guardian_id === gid && u.period === period),
     );
+    billingIndexCache.delete(next);
     for (const sid of new Set(mineRows.map((f) => f.studentId))) {
       const count = mineRows.filter((f) => f.studentId === sid).reduce((n, f) => n + f.sessions, 0);
       const remaining = count - (billed.get(sid) ?? 0);
@@ -212,6 +306,7 @@ export function demoSessionInvoices(
           period,
           sessions: used,
         });
+        billingIndexCache.delete(next);
         billed.set(sid, (billed.get(sid) ?? 0) + used);
       }
     }
@@ -255,6 +350,7 @@ export function demoSessionInvoices(
         idempotency_key: key,
       });
   }
+  billingIndexCache.delete(next);
 }
 
 // Demo: record_family_payment — satu amaun keluarga (null = baki penuh): baki invois tertua dahulu,
@@ -387,4 +483,5 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     details: { amount_sen: total },
     status: 'valid',
   });
+  billingIndexCache.delete(next);
 }

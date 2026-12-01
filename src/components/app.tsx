@@ -767,29 +767,45 @@ export function App({
       navigatePath(`sessions/${target.id}`, demo);
     }
   }, [data, pendingMove, demo]);
-  // Jadual mingguan dilanjutkan sehingga hujung bulan hadapan; idempoten, jadi selamat setiap muat.
+  // Jadual mingguan dilanjutkan sehingga hujung bulan hadapan; idempoten, cukup sekali sehari
+  // bagi setiap peranti dan ditangguhkan sebentar supaya tidak melambatkan paparan awal.
   useEffect(() => {
     if (demo || !['owner', 'admin', 'tutor'].includes(initialRole)) return;
+    const todayKey = `aqr.extended.${initialRole}.${staffId || 'staff'}.${klDay(new Date())}`;
+    try {
+      if (localStorage.getItem(todayKey) === '1') return;
+    } catch {
+      // Storan pelayar disekat: tetap jalankan sekali untuk muat halaman ini.
+    }
     let alive = true;
-    (async () => {
-      try {
-        const r = await apiFetch('/api/mutate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ operation: 'extend_schedule', payload: {} }),
-        });
-        const result = await r.json();
-        if (!r.ok || !alive || !Number(result.id)) return;
-        const refresh = await apiFetch('/api/data', { cache: 'no-store' });
-        if (refresh.ok && alive) setData(await refresh.json());
-      } catch {
-        // Lanjutan jadual ialah bantuan; kegagalan tidak menghalang penggunaan lain.
-      }
-    })();
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const r = await apiFetch('/api/mutate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ operation: 'extend_schedule', payload: {} }),
+          });
+          const result = await r.json();
+          if (!r.ok || !alive) return;
+          try {
+            localStorage.setItem(todayKey, '1');
+          } catch {
+            // Abaikan jika storan pelayar disekat.
+          }
+          if (!Number(result.id)) return;
+          const refresh = await apiFetch('/api/data', { cache: 'no-store' });
+          if (refresh.ok && alive) setData(await refresh.json());
+        } catch {
+          // Lanjutan jadual ialah bantuan; kegagalan tidak menghalang penggunaan lain.
+        }
+      })();
+    }, 1500);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
-  }, [demo, initialRole]);
+  }, [demo, initialRole, staffId]);
   const [reportCode, setReportCode] = useState<ReportCode>('monthly_teaching');
   const [reportQuery, setReportQuery] = useState('');
   const academic = ['owner', 'admin'].includes(role);
@@ -1706,8 +1722,9 @@ export function App({
           pay.status = 'void';
           pay.void_reason = payload.reason;
         } else throw new Error('Tindakan ini memerlukan sambungan sebenar');
-        demoData.current = next;
-        setData(next);
+        const committed = { ...next };
+        demoData.current = committed;
+        setData(committed);
         setNotice('Demo: perubahan disimpan dalam memori tab sahaja.');
       } else {
         const r = await apiFetch('/api/mutate', {
@@ -1770,9 +1787,11 @@ export function App({
           else next.monthly_student_reports.push(row);
         }
         demoInvoices(next, month, `demo-${crypto.randomUUID()}`, guardiansOf(studentIds));
-        setData(next);
+        const committed = { ...next };
+        demoData.current = committed;
+        setData(committed);
         setNotice('Demo: laporan diluluskan dan invois dijana dalam memori tab sahaja.');
-        return next;
+        return committed;
       }
       const save = async (operation: string, payload: Record<string, unknown>) => {
         const r = await apiFetch('/api/mutate', {
@@ -2363,12 +2382,14 @@ export function App({
     });
   const currentSession = byId('class_sessions').get(selectedSession);
   const report = useMemo(() => {
+    if (section !== 'reports') return null;
     const code = allowedReport(role, reportCode)
       ? reportCode
       : (Object.keys(REPORTS) as ReportCode[]).find((c) => allowedReport(role, c))!;
     return buildReport(visible, code, month, role, name, demo);
-  }, [visible, reportCode, month, role, name, demo]);
+  }, [section, visible, reportCode, month, role, name, demo]);
   async function exportReport(format: string) {
+    if (!report) return;
     if (format === 'xlsx' || format === 'csv') {
       setBusy(true);
       try {
@@ -2652,7 +2673,10 @@ export function App({
   // Alih sesi di tempatnya: kehadiran kekal dan halaman kekal pada sesi yang sama.
   const rescheduleSession = (session: Row, start: string) =>
     mutate('move_session', { sid: session.id, new_start: start });
-  const allowances = useMemo(() => allowanceRows(visible, month), [visible, month]);
+  const allowances = useMemo(
+    () => (role === 'guardian' ? [] : allowanceRows(visible, month)),
+    [visible, month, role],
+  );
   const allowanceOf = (tid: unknown) =>
     allowances.filter((r) => r.tutorId === tid).reduce((n, r) => n + r.payable_sen, 0);
   const metricCards = (items: [string, React.ReactNode, string][]) => (
@@ -2669,14 +2693,19 @@ export function App({
     </div>
   );
   // Sesi bulan dipilih (perbandingan masa, tanpa memformat tarikh bagi setiap sesi).
-  const monthRange = monthBounds(month);
-  const monthStart = Date.parse(monthRange.start);
-  const monthEnd = Date.parse(monthRange.end);
-  const monthlySessions = all('class_sessions').filter((s) => {
-    const t = Date.parse(String(s.starts_at));
-    return t >= monthStart && t < monthEnd;
-  });
-  const monthlySessionIds = new Set<unknown>(monthlySessions.map((s) => s.id));
+  const { monthlySessions, monthlySessionIds } = useMemo(() => {
+    const range = monthBounds(month);
+    const start = Date.parse(range.start);
+    const end = Date.parse(range.end);
+    const sessions = (visible.class_sessions || []).filter((s) => {
+      const t = Date.parse(String(s.starts_at));
+      return t >= start && t < end;
+    });
+    return {
+      monthlySessions: sessions,
+      monthlySessionIds: new Set<unknown>(sessions.map((s) => s.id)),
+    };
+  }, [visible, month]);
   const invoices = all('invoices').filter(
     (i) => i.period === month && !['draft', 'void'].includes(String(i.status)),
   );
@@ -4977,6 +5006,7 @@ export function App({
     );
   }
   function reportsScreen() {
+    if (!report) return null;
     return (
       <>
         <Card title="Laporan Excel & CSV" subtitle="Pilih laporan, semak, kemudian muat turun">

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Dataset } from './core';
+import { Dataset, Role, Row } from './core';
 export const projections: Record<string, string> = {
   monthly_student_reports: 'id,student_id,period,status,snapshot,approved_at,created_at',
   monthly_tutor_remarks: 'id,student_id,period,remark,updated_at',
@@ -78,42 +78,167 @@ const FALLBACK_FIELDS: Record<string, string> = {
   class_sessions:
     'id,class_id,tutor_id,starts_at,ends_at,status,review_status,topic,verified_by,approved_by',
 };
-export async function loadData(ctx: { db: SupabaseClient; org: string }): Promise<Dataset> {
-  const pairs = await Promise.all(
-    Object.entries(projections).map(async ([table, fields]) => {
-      if (table === 'staff_profiles') {
-        const { data, error } = await ctx.db.rpc('staff_directory_v2', { org: ctx.org });
-        if (error) throw new Error('Gagal membaca direktori tutor');
-        return [table, data ?? []] as const;
-      }
-      const build = (columns: string) => {
-        const query = ctx.db.from(table).select(columns).order('created_at');
-        if (table === 'organizations') return query.eq('id', ctx.org);
-        return query.eq('organization_id', ctx.org);
-      };
-      let query = build(fields);
-      // Pagination avoids Supabase's default 1000-row truncation. Every page remains under RLS.
-      const rows = [];
-      for (let offset = 0; ; offset += 1000) {
-        let { data, error } = await query.range(offset, offset + 999);
-        if (error && offset === 0 && FALLBACK_FIELDS[table]) {
-          query = build(FALLBACK_FIELDS[table]);
-          ({ data, error } = await query.range(offset, offset + 999));
-        }
-        // Jadual kadar khas belum wujud sebelum migrasi 38 dipasang: anggap kosong.
-        if (error && OPTIONAL_TABLES.includes(table)) break;
-        if (error) throw new Error(`Gagal membaca ${table}`);
-        rows.push(...(data ?? []));
-        if (!data || data.length < 1000) break;
-      }
-      return [table, rows] as const;
-    }),
+// Jadual yang tidak pernah dipaparkan dalam UI (elak permintaan HTTP sia-sia dalam mod sandaran).
+const UNUSED_FALLBACK_TABLES = new Set(['branches', 'private_import_batches', 'payment_evidence']);
+// Jadual yang sentiasa kosong mengikut polisi RLS bagi tutor/penjaga (elak imbasan RLS sia-sia).
+const SKIP_BY_ROLE: Partial<Record<Role, Set<string>>> = {
+  tutor: new Set([
+    'monthly_student_reports',
+    'report_deliveries',
+    'program_fee_rates',
+    'session_credits',
+    'session_credit_uses',
+    'payment_sessions',
+    'fee_plans',
+    'fee_assignments',
+    'invoices',
+    'invoice_items',
+    'payments',
+    'payment_allocations',
+    'receipts',
+    'tutor_payout_batches',
+    'private_import_rows',
+  ]),
+  guardian: new Set([
+    'monthly_tutor_remarks',
+    'report_deliveries',
+    'program_fee_rates',
+    'class_rate_overrides',
+    'tutor_rate_overrides',
+    'tutor_payment_details',
+    'tutor_month_payments',
+    'tutor_month_closures',
+    'tutor_applications',
+    'staff_profiles',
+    'class_tutors',
+    'fee_plans',
+    'fee_assignments',
+    'tutor_allowance_rates',
+    'tutor_allowance_entries',
+    'tutor_payout_batches',
+    'tutor_payouts',
+    'tutor_adjustments',
+    'private_import_rows',
+  ]),
+};
+const FALLBACK_CONCURRENCY = 8;
+const LOGO_TTL_MS = 45 * 60 * 1000;
+// Ingat jika migrasi 54 (load_portal_data) belum dipasang pada pelayan ini supaya muat berikutnya
+// tidak membazir satu permintaan RPC yang gagal.
+const missingPortalRpc = new WeakSet<SupabaseClient>();
+const logoUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+function isMissingRpc(error: { code?: string; message?: string }) {
+  return (
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    (/load_portal_data/i.test(String(error.message || '')) &&
+      /not find|does not exist|schema cache/i.test(String(error.message || '')))
   );
-  const dataset = Object.fromEntries(pairs) as unknown as Dataset;
-  const logo = dataset.organizations[0]?.logo_path;
-  if (logo) {
-    const { data } = await ctx.db.storage.from('academy-logos').createSignedUrl(String(logo), 3600);
-    if (data) dataset.organizations[0].logo_url = data.signedUrl;
+}
+
+function normalizeDataset(raw: Record<string, unknown>): Dataset {
+  const out: Dataset = {};
+  for (const table of Object.keys(projections)) {
+    const rows = raw[table];
+    out[table] = Array.isArray(rows) ? (rows as Row[]) : [];
   }
+  return out;
+}
+
+async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await worker(items[idx]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+}
+
+async function attachLogoUrl(db: SupabaseClient, dataset: Dataset) {
+  const logo = dataset.organizations?.[0]?.logo_path;
+  if (!logo) return;
+  const key = String(logo);
+  const cached = logoUrlCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    dataset.organizations[0].logo_url = cached.url;
+    return;
+  }
+  try {
+    const { data } = await db.storage.from('academy-logos').createSignedUrl(key, 3600);
+    if (data?.signedUrl) {
+      logoUrlCache.set(key, { url: data.signedUrl, expiresAt: Date.now() + LOGO_TTL_MS });
+      dataset.organizations[0].logo_url = data.signedUrl;
+    }
+  } catch {
+    // Logo ialah hiasan pilihan; kegagalan storan tidak boleh melambatkan atau menggagalkan muat data.
+  }
+}
+
+export async function loadData(ctx: {
+  db: SupabaseClient;
+  org: string;
+  role?: Role;
+}): Promise<Dataset> {
+  // Laluan pantas (migrasi 54): 1 panggilan RPC berbanding ~48 permintaan jadual berasingan.
+  if (!missingPortalRpc.has(ctx.db)) {
+    const { data, error } = await ctx.db.rpc('load_portal_data', { org: ctx.org });
+    if (!error && data && typeof data === 'object' && !Array.isArray(data)) {
+      const dataset = normalizeDataset(data as Record<string, unknown>);
+      await attachLogoUrl(ctx.db, dataset);
+      return dataset;
+    }
+    if (error && isMissingRpc(error)) {
+      missingPortalRpc.add(ctx.db);
+    } else if (error) {
+      throw new Error(error.message || 'Gagal membaca data portal');
+    }
+  }
+
+  // Sandaran sebelum migrasi 54 dipasang: langkau jadual tidak diguna/tiada akses peranan dan hadkan
+  // keserentakan supaya sambungan pelayan/PostgREST tidak sesak.
+  const roleSkip = ctx.role ? SKIP_BY_ROLE[ctx.role] : undefined;
+  const entries = Object.entries(projections);
+  const pairs = await mapWithLimit(entries, FALLBACK_CONCURRENCY, async ([table, fields]) => {
+    if (UNUSED_FALLBACK_TABLES.has(table) || roleSkip?.has(table)) {
+      return [table, [] as Row[]] as const;
+    }
+    if (table === 'staff_profiles') {
+      const { data, error } = await ctx.db.rpc('staff_directory_v2', { org: ctx.org });
+      if (error) throw new Error('Gagal membaca direktori tutor');
+      return [table, (data ?? []) as Row[]] as const;
+    }
+    const build = (columns: string) => {
+      const query = ctx.db.from(table).select(columns).order('created_at');
+      if (table === 'organizations') return query.eq('id', ctx.org);
+      return query.eq('organization_id', ctx.org);
+    };
+    let query = build(fields);
+    // Pagination avoids Supabase's default 1000-row truncation. Every page remains under RLS.
+    const rows: Row[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      let { data, error } = await query.range(offset, offset + 999);
+      if (error && offset === 0 && FALLBACK_FIELDS[table]) {
+        query = build(FALLBACK_FIELDS[table]);
+        ({ data, error } = await query.range(offset, offset + 999));
+      }
+      // Jadual kadar khas belum wujud sebelum migrasi 38 dipasang: anggap kosong.
+      if (error && OPTIONAL_TABLES.includes(table)) break;
+      if (error) throw new Error(`Gagal membaca ${table}`);
+      rows.push(...((data ?? []) as unknown as Row[]));
+      if (!data || data.length < 1000) break;
+    }
+    return [table, rows] as const;
+  });
+  const dataset = Object.fromEntries(pairs) as unknown as Dataset;
+  await attachLogoUrl(ctx.db, dataset);
   return dataset;
 }
