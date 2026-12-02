@@ -1764,15 +1764,66 @@ test('admin sees message notification when tutors press Selesai and can open the
   await expect(panel).toContainText('Oktober 2026');
   await expect(panel.locator('.notif-item').first()).toContainText('Baharu');
   await expect(panel.locator('.notif-item').first()).toContainText('Belum dibayar');
-  // Selepas dibuka, lencana baharu hilang; klik item membawa admin ke Elaun tutor.
+  // Selepas dibuka, lencana baharu hilang; klik item membawa admin terus ke Laporan -> tutor spesifik.
   await expect(bell.locator('.notif-badge')).toHaveCount(0);
   await panel.locator('.notif-item').first().click();
   await expect(panel).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/allowance/);
+  await expect(page).toHaveURL(/#\/reports/);
+  await expect(page.locator('.delivery-group[data-tutor-id="tutor-0"]')).toHaveAttribute(
+    'open',
+    '',
+  );
+  await expect(page.locator('.delivery-group[data-tutor-id="tutor-1"]')).not.toHaveAttribute(
+    'open',
+    '',
+  );
 
   // Parent Portal (penjaga) tidak memaparkan ikon notifikasi admin.
   await page.getByLabel('Pratonton peranan demo').selectOption('guardian');
   await expect(page.getByRole('button', { name: /Notifikasi selesai tutor/ })).toHaveCount(0);
+});
+test('finance shows tutor + student names for combined search; sibling delivery tallies across tutors', async ({
+  page,
+}) => {
+  // 1) Kewangan -> Yuran: papar nama tutor pada setiap murid & menyokong carian gabung "tutor murid".
+  await page.goto('/?demo=1#/finance');
+  const firstFamily = page.locator('.family-pay').filter({ hasText: 'Penjaga Contoh 1' }).first();
+  await expect(firstFamily).toContainText('Tutor: Tutor Contoh 1');
+  const search = page.getByRole('searchbox', { name: 'Cari rekod' });
+  await search.fill('Tutor Contoh 2 Murid Contoh 02');
+  await expect(page.locator('.family-pay')).toHaveCount(1);
+  await expect(page.locator('.family-pay').first()).toContainText('Murid Contoh 02');
+  await expect(page.locator('.family-pay').first()).toContainText('Tutor: Tutor Contoh 2');
+  await page.locator('.family-pay').first().getByRole('button', { name: 'Sudah bayar' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Tutor Contoh 2');
+  await page.keyboard.press('Escape');
+
+  // 2) Laporan adik-beradik merentas tutor: Penjaga Contoh 2 ada anak di Tutor Contoh 1 (Murid 12)
+  //    dan Tutor Contoh 2 (Murid 02 & 07). Jana & tanda dihantar di Tutor 1 -> Tutor 2 terus selari.
+  await page.goto('/?demo=1#/reports');
+  await page.getByLabel('Bulan laporan').fill('2026-10');
+  const tutor1 = page.locator('.delivery-group[data-tutor-id="tutor-0"]');
+  const tutor2 = page.locator('.delivery-group[data-tutor-id="tutor-1"]');
+  await tutor1.locator('> summary').click();
+  const rowInTutor1 = tutor1.locator('.family-row').filter({ hasText: 'Penjaga Contoh 2' }).first();
+  await rowInTutor1.getByRole('button', { name: 'Jana & sediakan PDF' }).click();
+  await rowInTutor1.getByRole('button', { name: 'Tandakan dihantar' }).click();
+  await expect(rowInTutor1).toContainText('Sudah dijana & dihantar ✓');
+
+  // Di bawah Tutor Contoh 2 (tutor bagi adik), keluarga sama terus bertanda sudah dijana & dihantar.
+  await tutor2.locator('> summary').click();
+  const rowInTutor2 = tutor2.locator('.family-row').filter({ hasText: 'Penjaga Contoh 2' }).first();
+  await expect(rowInTutor2).toContainText('Dihantar');
+  await expect(rowInTutor2).toContainText('Sudah dijana & dihantar ✓');
+  await expect(rowInTutor2).toContainText('Adik-beradik bersama Tutor Contoh 1');
+  await expect(rowInTutor2.getByRole('button', { name: 'Jana & sediakan PDF' })).toHaveCount(0);
+
+  // Semak & lulus laporan juga selari: adik di bawah Tutor Contoh 2 bertanda SUDAH DIHANTAR.
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
+  const reviewTutor2 = page.locator('.monthly-reports .tutor-group[data-tutor-id="tutor-1"]');
+  await expect(reviewTutor2.locator('> summary')).toContainText('dihantar');
+  await reviewTutor2.locator('> summary').click();
+  await expect(reviewTutor2).toContainText('DILULUSKAN · SUDAH DIHANTAR');
 });
 test('cleaned admin/tutor UI hides obsolete static controls and guards blank date/month inputs', async ({
   page,

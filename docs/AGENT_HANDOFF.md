@@ -1,8 +1,22 @@
 # Konteks serahan agen — AQR
 
-Kemas kini: 1 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+Kemas kini: 2 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam terus dalam Elaun saya — 1 Disember 2026 (Migrasi 59 perlu dipasang di Supabase)
+## Carian & paparan Tutor+Murid di Kewangan, penyelarasan laporan adik-beradik merentas tutor & notifikasi ke Laporan tutor spesifik — 2 Disember 2026 (tiada migrasi baharu)
+
+Permintaan pengguna: (1) mudahkan pencarian dan bezakan murid bernama sama di Kewangan dengan memaparkan nama tutor + murid; (2) selarikan laporan adik-beradik merentas tutor supaya apabila abang (Tutor A) sudah dijana & dihantar, adik (Tutor B) terus bertanda sudah dijana & dihantar dan tidak dijana semula; (3) klik notifikasi tutor tekan Selesai masuk terus ke **Laporan → tutor yang spesifik**, bukan ke Kewangan.
+
+- **Kewangan & Direktori murid (`src/components/app.tsx`)**:
+  - `rel.tutorsByStudent` dinyahduplikasi; `matches(row)` menyokong carian berbilang perkataan merentas medan (cth. `"hariz luqman"` atau `"luqman hariz"`).
+  - **Yuran keluarga**, **Butiran yuran ikut program**, **Invois & baki**, **Sejarah bayaran & resit**, **Direktori murid**, serta tajuk dialog **Sudah bayar** kini memaparkan nama tutor bersama murid dan menapis mengikut nama tutor, murid & penjaga.
+- **Telikan laporan adik-beradik merentas tutor (`src/lib/delivery.ts`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`, `src/app/globals.css`)**:
+  - `familyBundles` mengira `sent = true` hanya apabila semua anak diluluskan + invois wujud + sekurang-kurangnya satu laporan keluarga itu ditanda dihantar/diterima penjaga.
+  - Dalam **Hantar kepada ibu bapa**: keluarga adik-beradik merentas tutor memaparkan nota `Adik-beradik bersama … · sudah dijana & dihantar (tidak perlu jana semula)` + butang `Sudah dijana & dihantar ✓`, butang PDF tidak lagi `.primary`, dan **`Jana semua (tutor ini)`** melangkau keluarga yang sudah dihantar secara automatik.
+  - Dalam **Semak & lulus laporan**: penandaan `sent`/`acknowledged` menyelarikan semua laporan adik-beradik diluluskan di bawah penjaga yang sama, kad murid memaparkan `DILULUSKAN · SUDAH DIHANTAR`, dan tajuk kumpulan tutor memaparkan kiraan `dihantar`.
+- **Notifikasi Selesai → Laporan tutor spesifik (`src/components/app.tsx`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`)**:
+  - Klik mana-mana notifikasi dalam `#admin-notifications` menetapkan bulan notifikasi, membuka **`Laporan`** (`delivery`), serta membuka & menatal terus ke `<details data-tutor-id="…">` tutor yang berkenaan (dengan sorotan `.is-focused`); pautan kaki notifikasi ditukar kepada **Buka Laporan**.
+
+## Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam terus dalam Elaun saya — 1 Disember 2026 (dideploy: commit a84fe02, Pages run 46668642080, aset index-DW8_KKpV.js; Migrasi 59 dipasang di Supabase)
 
 Aduan pengguna: selepas tutor menekan **Padam murid** dan mendaftar semula, elaun di Admin (2×) tidak selari dengan elaun di Tutor (1×). Punca sebenar: polisi RLS `academic_read` pada `public.attendance` (`core.sql:340`) dan `load_portal_data` (`Migrasi 56:186`) menapis `attendance` tutor dengan `can_student` / `v_students` (`enrollments.status = 'active'` sahaja) — jadi kehadiran murid yang sudah diarkibkan hilang daripada skrin tutor (`RM0`) tetapi masih dikira pada skrin admin (`RM18`).
 

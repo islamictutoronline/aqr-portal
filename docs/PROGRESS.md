@@ -2,7 +2,13 @@
 
 Mula: 10 Oktober 2026, Asia/Kuala_Lumpur.
 
-Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam dalam Elaun saya — 1 Disember 2026:
+Carian & paparan Tutor+Murid di Kewangan, penyelarasan laporan adik-beradik merentas tutor & notifikasi ke Laporan tutor spesifik — 2 Disember 2026:
+
+- [x] **Kewangan & Murid** (`src/components/app.tsx`): papar `Tutor: …` pada setiap murid di **Yuran keluarga**, **Butiran yuran**, **Invois & baki**, **Sejarah bayaran**, dialog **Sudah bayar**, dan **Direktori murid**; carian menyokong gabung nama tutor + murid (cth. `"hariz luqman"`).
+- [x] **Penyelarasan laporan adik-beradik merentas tutor** (`src/lib/delivery.ts`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`, `src/app/globals.css`): status `Sudah dijana & dihantar ✓` dan nota adik-beradik selari antara Tutor A & Tutor B serta antara tab **Hantar kepada ibu bapa** dan **Semak & lulus laporan**; `Jana semua (tutor ini)` melangkau keluarga yang sudah dihantar.
+- [x] **Notifikasi Selesai → Laporan tutor spesifik** (`src/components/app.tsx`, `src/components/guardian-delivery.tsx`, `src/components/monthly-reports.tsx`): klik notifikasi terus membuka **Laporan** dengan kumpulan tutor berkenaan dibuka & ditatal ke paparan.
+
+Penyelarasan elaun Tutor ↔ Admin (Migrasi 59) + Edit/Padam dalam Elaun saya — 1 Disember 2026 (dideploy: commit `a84fe02`, Pages `#46668642080`, Migrasi 59 dipasang):
 
 - [x] **Migrasi 59** (`supabase/migrations/202612010059_tutor_admin_allowance_tally.sql`, `setup-all.sql` = 59 migrasi): baiki polisi RLS `academic_read` pada `public.attendance` & `load_portal_data` supaya kehadiran sesi yang diajar tutor kekal kelihatan walaupun murid diarkibkan — elaun tutor & admin sentiasa 100% selari.
 - [x] **UI** (`src/components/app.tsx`): tambah butang **Edit / Padam** terus dalam jadual **Elaun saya** (tutor) di samping **Elaun tutor** (admin) + tanda **`Diarkib`**; padam kelas terus menyegerakkan elaun kedua-dua pihak.

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dataset, Role, Row, dateLabel, fileName, monthLabel } from '@/lib/core';
 import { apiFetch, downloadBlob } from '@/lib/transport';
 import {
@@ -18,6 +18,7 @@ type Props = {
   demo: boolean;
   studentId?: string;
   onData: (data: Dataset) => void;
+  focusTutor?: { id: string; seq: number } | null;
 };
 async function runWithLimit<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
   let next = 0;
@@ -36,12 +37,24 @@ async function runWithLimit<T>(items: T[], limit: number, worker: (item: T) => P
   );
   if (failed) throw failed;
 }
-export function MonthlyReports({ data, role, month, demo, studentId, onData }: Props) {
+export function MonthlyReports({ data, role, month, demo, studentId, onData, focusTutor }: Props) {
   const admin = ['owner', 'admin'].includes(role);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [preview, setPreview] = useState<Row | null>(null),
     [draft, setDraft] = useState('');
+  const groupRefs = useRef<Map<string, HTMLDetailsElement>>(new Map());
+  useEffect(() => {
+    if (!focusTutor?.id) return;
+    const frame = requestAnimationFrame(() => {
+      const el = groupRefs.current.get(focusTutor.id);
+      if (el) {
+        el.open = true;
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusTutor?.id, focusTutor?.seq]);
   useEffect(() => {
     if (!preview) return;
     const onKey = (e: KeyboardEvent) => {
@@ -84,23 +97,45 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
       if (g.active !== false) activeGuardianById.set(g.id, g);
     }
     const guardiansByStudent = new Map<unknown, Row[]>();
+    const studentsByGuardian = new Map<unknown, unknown[]>();
     for (const l of data.student_guardians || []) {
       const g = activeGuardianById.get(l.guardian_id);
       if (!g) continue;
       const list = guardiansByStudent.get(l.student_id);
       if (list) list.push(g);
       else guardiansByStudent.set(l.student_id, [g]);
+      const sList = studentsByGuardian.get(l.guardian_id);
+      if (sList) sList.push(l.student_id);
+      else studentsByGuardian.set(l.guardian_id, [l.student_id]);
     }
     const deliveryByKey = new Map<string, string>();
     for (const d of data.report_deliveries || []) {
       deliveryByKey.set(`${String(d.report_id)}\0${String(d.guardian_id)}`, String(d.status || ''));
+    }
+    const approvedByStudent = new Map<unknown, Row>();
+    for (const r of data.monthly_student_reports || []) {
+      if (r.period === month && r.status === 'approved' && !approvedByStudent.has(r.student_id)) {
+        approvedByStudent.set(r.student_id, r);
+      }
+    }
+    // Penjaga yang sudah menerima laporan sekurang-kurangnya seorang anak bagi bulan ini
+    // (selari untuk adik-beradik di bawah tutor berbeza).
+    const guardianSent = new Set<string>();
+    for (const r of approvedByStudent.values()) {
+      for (const g of guardiansByStudent.get(r.student_id) || []) {
+        const st = deliveryByKey.get(`${String(r.id)}\0${String(g.id)}`);
+        if (st === 'sent' || st === 'acknowledged') guardianSent.add(String(g.id));
+      }
     }
     return {
       studentNameById,
       tutorByStudent,
       staffNameById,
       guardiansByStudent,
+      studentsByGuardian,
       deliveryByKey,
+      approvedByStudent,
+      guardianSent,
     };
   }, [
     data.students,
@@ -110,6 +145,8 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     data.guardians,
     data.student_guardians,
     data.report_deliveries,
+    data.monthly_student_reports,
+    month,
   ]);
   async function save(operation: string, payload: Record<string, unknown>) {
     const response = await apiFetch('/api/mutate', {
@@ -207,28 +244,52 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     setMessage('Laporan diluluskan dan tersedia dalam portal penjaga.');
   }
   async function delivery(r: Row, g: Row, status: string) {
+    // Jika ditanda dihantar / diterima penjaga, selarikan sekali semua laporan adik-beradik yang
+    // sudah diluluskan di bawah penjaga yang sama bagi bulan ini (walaupun berlainan tutor).
+    const siblingReports =
+      status === 'sent' || status === 'acknowledged'
+        ? [
+            ...new Map(
+              [
+                r,
+                ...(idx.studentsByGuardian.get(g.id) || [])
+                  .map((sid) => idx.approvedByStudent.get(sid))
+                  .filter((x): x is Row => Boolean(x)),
+              ].map((x) => [x.id, x]),
+            ).values(),
+          ]
+        : [r];
     if (demo) {
+      const ids = new Set<unknown>(siblingReports.map((x) => x.id));
       const rows = (data.report_deliveries || []).filter(
-        (x) => !(x.report_id === r.id && x.guardian_id === g.id),
+        (x) => !(ids.has(x.report_id) && x.guardian_id === g.id),
       );
       onData({
         ...data,
         report_deliveries: [
           ...rows,
-          {
+          ...siblingReports.map((rep) => ({
             id: crypto.randomUUID(),
-            report_id: r.id,
+            report_id: rep.id,
             guardian_id: g.id,
             status,
             updated_at: new Date().toISOString(),
-          },
+          })),
         ],
       });
     } else {
-      await save('report_delivery', { report: r.id, guardian: g.id, delivery_status: status });
+      await Promise.all(
+        siblingReports.map((rep) =>
+          save('report_delivery', { report: rep.id, guardian: g.id, delivery_status: status }),
+        ),
+      );
       await refresh();
     }
-    setMessage('Status penghantaran manual disimpan.');
+    setMessage(
+      siblingReports.length > 1
+        ? `Status penghantaran disimpan untuk ${siblingReports.length} adik-beradik di bawah penjaga ini.`
+        : 'Status penghantaran manual disimpan.',
+    );
   }
   const studentNameOf = (r: Row) => {
     const snap = r.snapshot as StudentSnapshot | null | undefined;
@@ -272,13 +333,22 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
     });
     return list.map((r) => (loaded.has(r.id) ? { ...r, snapshot: loaded.get(r.id) } : r));
   };
+  const isReportSent = (r: Row) =>
+    r.status === 'approved' &&
+    (idx.guardiansByStudent.get(r.student_id) || []).some((g) => {
+      const st = idx.deliveryByKey.get(`${String(r.id)}\0${String(g.id)}`);
+      return st === 'sent' || st === 'acknowledged' || idx.guardianSent.has(String(g.id));
+    });
   // Satu baris laporan murid (digunakan dalam kumpulan tutor untuk admin, atau grid untuk penjaga).
   const reportRow = (r: Row) => {
     const snapshot = r.snapshot as StudentSnapshot | null | undefined;
     const displayName = studentNameOf(r);
+    const sent = isReportSent(r);
     return (
       <article className="report-item" key={r.id}>
-        <p className="eyebrow">{r.status === 'approved' ? 'DILULUSKAN' : 'DRAF'}</p>
+        <p className="eyebrow">
+          {r.status === 'approved' ? (sent ? 'DILULUSKAN · SUDAH DIHANTAR' : 'DILULUSKAN') : 'DRAF'}
+        </p>
         <h3>{displayName}</h3>
         <p>
           {snapshot ? (
@@ -322,7 +392,8 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
         {admin &&
           r.status === 'approved' &&
           (idx.guardiansByStudent.get(r.student_id) || []).map((g) => {
-            const status = idx.deliveryByKey.get(`${String(r.id)}\0${String(g.id)}`) || '';
+            const directStatus = idx.deliveryByKey.get(`${String(r.id)}\0${String(g.id)}`) || '';
+            const status = directStatus || (idx.guardianSent.has(String(g.id)) ? 'sent' : '');
             return (
               <div className="delivery-row" key={g.id}>
                 <p>{String(g.full_name)}</p>
@@ -434,12 +505,24 @@ export function MonthlyReports({ data, role, month, demo, studentId, onData }: P
           {groups.map((g) => {
             const drafts = g.reports.filter((r) => r.status === 'draft');
             const approved = g.reports.length - drafts.length;
+            const sentCount = g.reports.filter(isReportSent).length;
+            const focused = focusTutor?.id === g.id;
             return (
-              <details className="tutor-group" key={g.id}>
+              <details
+                ref={(el) => {
+                  if (el) groupRefs.current.set(g.id, el);
+                  else groupRefs.current.delete(g.id);
+                }}
+                data-tutor-id={g.id}
+                className={`tutor-group${focused ? ' is-focused' : ''}`}
+                key={`${g.id}-${focused ? `focus-${focusTutor?.seq}` : 'idle'}`}
+                open={focused}
+              >
                 <summary>
                   <span className="tutor-group-name">{g.name}</span>
                   <span className="tutor-group-meta">
                     {g.reports.length} murid · {approved} diluluskan
+                    {sentCount ? ` · ${sentCount} dihantar` : ''}
                     {drafts.length ? ` · ${drafts.length} draf` : ''}
                   </span>
                 </summary>

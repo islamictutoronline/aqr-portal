@@ -66,8 +66,14 @@ export function familyBundles(data: Dataset, month: string): Family[] {
     if (!invoice) missing.push('Invois bulan ini belum dijana');
     if (!guardian.phone) missing.push('Tiada no. WhatsApp penjaga');
     const approved = reports.filter((r) => r.status === 'approved');
+    // Keluarga dianggap sudah dihantar apabila semua laporan anak diluluskan, invois wujud,
+    // dan sekurang-kurangnya satu laporan keluarga itu sudah ditanda dihantar/diterima penjaga
+    // (selari antara semua tutor adik-beradik dan tab Semak & lulus laporan).
     const sent =
-      approved.length > 0 && approved.every((r) => sentDeliveries.has(`${String(r.id)}\0${gid}`));
+      approved.length > 0 &&
+      approved.length === children.length &&
+      Boolean(invoice) &&
+      approved.some((r) => sentDeliveries.has(`${String(r.id)}\0${gid}`));
     families.push({ guardian, children, reports, invoice, missing, sent });
   }
   return families.sort((a, b) =>
@@ -187,7 +193,7 @@ export function familiesByTutor(data: Dataset, families: Family[]) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
-// Carian: nama penjaga, nama anak atau no. telefon (digit sahaja).
+// Carian: nama penjaga, nama anak atau no. telefon (menyokong beberapa perkataan serentak).
 export function familyMatches(f: Family, query: string) {
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -195,11 +201,9 @@ export function familyMatches(f: Family, query: string) {
   const text = [f.guardian.full_name, ...f.children.map((c) => c.full_name)]
     .map((x) => String(x).toLowerCase())
     .join(' ');
+  const phoneDigits = String(f.guardian.phone || '').replace(/[^0-9]/g, '');
   return (
-    text.includes(q) ||
-    (digits.length >= 3 &&
-      String(f.guardian.phone || '')
-        .replace(/[^0-9]/g, '')
-        .includes(digits))
+    q.split(/\s+/).every((part) => text.includes(part)) ||
+    (digits.length >= 3 && phoneDigits.includes(digits))
   );
 }

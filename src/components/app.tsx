@@ -687,6 +687,10 @@ export function App({
         ? 'class'
         : 'export',
   );
+  // Tutor yang difokuskan dalam halaman Laporan (contoh: apabila admin klik notifikasi Selesai).
+  const [focusReportTutor, setFocusReportTutor] = useState<{ id: string; seq: number } | null>(
+    null,
+  );
   const [dialog, setDialogState] = useState<Dialog | null>(null);
   // Borang baharu bermula tanpa mesej lama.
   const setDialog = (d: Dialog | null) => {
@@ -891,12 +895,11 @@ export function App({
     }
     const tutorsByStudent = new Map<unknown, string[]>();
     for (const [sid, list] of enrollmentsByStudent) {
-      const names: string[] = [];
+      const names = new Set<string>();
       for (const e of list) {
-        const ts = tutorsByClassNames.get(e.class_id);
-        if (ts?.length) names.push(...ts);
+        for (const tName of tutorsByClassNames.get(e.class_id) || []) names.add(tName);
       }
-      if (names.length) tutorsByStudent.set(sid, names);
+      if (names.size) tutorsByStudent.set(sid, [...names]);
     }
     const activeSchedulesByClass = new Map<unknown, Row[]>();
     for (const r of visible.class_schedules || []) {
@@ -1149,13 +1152,21 @@ export function App({
   const deferredSearch = useDeferredValue(search);
   const matches = (row: Row) => {
     const q = deferredSearch.trim().toLowerCase();
-    return (
-      !q ||
-      Object.entries(row).some(
-        ([k, v]) =>
-          k !== 'id' && !k.endsWith('_id') && typeof v === 'string' && v.toLowerCase().includes(q),
-      )
-    );
+    if (!q) return true;
+    const values = Object.entries(row)
+      .filter(([k, v]) => k !== 'id' && !k.endsWith('_id') && typeof v === 'string')
+      .map(([k, v]) => [k, (v as string).toLowerCase()] as const);
+    // 1) Padanan tepat frasa penuh dalam mana-mana medan.
+    if (values.some(([, v]) => v.includes(q))) return true;
+    // 2) Padanan gabung berbilang medan (contoh: "hariz luqman" = tutor + murid),
+    //    mengabaikan medan tarikh/masa supaya angka seperti "01" tidak terpadan dengan tarikh.
+    const parts = q.split(/\s+/).filter(Boolean);
+    if (parts.length < 2) return false;
+    const nonDateText = values
+      .filter(([k, v]) => !/(date|at|on|from|to|period)$/.test(k) && !/^\d{4}-\d{2}-\d{2}/.test(v))
+      .map(([, v]) => v)
+      .join(' ');
+    return parts.every((part) => nonDateText.includes(part));
   };
   async function mutate(operation: string, payload: Record<string, unknown>) {
     setBusy(true);
@@ -3566,57 +3577,71 @@ export function App({
         <Table
           headers={['Murid', 'Program', 'Penjaga', 'Status', '']}
           rows={all('students')
-            .filter(matches)
+            .filter((s) =>
+              matches({
+                ...s,
+                tutor: (rel.tutorsByStudent.get(s.id) || []).join(', '),
+                guardian: String(guardianOf(s.id)?.full_name ?? ''),
+              }),
+            )
             .filter((s) => role !== 'tutor' || s.status === 'active')
-            .map((s) => [
-              <div key="name" className="person">
-                <span className="avatar">{String(s.full_name).slice(0, 1)}</span>
-                <strong>{String(s.full_name)}</strong>
-              </div>,
-              programsOf(s.id)
-                .map((p) => p.program)
-                .join(', ') || 'Belum berdaftar',
-              (() => {
-                const g = guardianOf(s.id);
-                return g ? (
-                  <span key="guardian" className="guardian-cell">
-                    {String(g.full_name)}
-                    {g.phone ? (
-                      <a
-                        className="wa-link"
-                        href={whatsappUrl(g.phone)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {String(g.phone)}
-                      </a>
-                    ) : null}
+            .map((s) => {
+              const studentTutors = rel.tutorsByStudent.get(s.id) || [];
+              return [
+                <div key="name" className="person">
+                  <span className="avatar">{String(s.full_name).slice(0, 1)}</span>
+                  <span className="guardian-cell">
+                    <strong>{String(s.full_name)}</strong>
+                    {academic && studentTutors.length > 0 && (
+                      <small>Tutor: {studentTutors.join(', ')}</small>
+                    )}
                   </span>
-                ) : (
-                  <button
-                    key="guardian"
-                    className="text-link"
-                    onClick={() => editGuardian(s.id, s.full_name)}
-                  >
-                    Isi penjaga
+                </div>,
+                programsOf(s.id)
+                  .map((p) => p.program)
+                  .join(', ') || 'Belum berdaftar',
+                (() => {
+                  const g = guardianOf(s.id);
+                  return g ? (
+                    <span key="guardian" className="guardian-cell">
+                      {String(g.full_name)}
+                      {g.phone ? (
+                        <a
+                          className="wa-link"
+                          href={whatsappUrl(g.phone)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {String(g.phone)}
+                        </a>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <button
+                      key="guardian"
+                      className="text-link"
+                      onClick={() => editGuardian(s.id, s.full_name)}
+                    >
+                      Isi penjaga
+                    </button>
+                  );
+                })(),
+                <Badge key="status" value={s.status} />,
+                <div key="open" className="button-row">
+                  <button className="text-link" onClick={() => go(`students/${s.id}`)}>
+                    Lihat profil <ChevronRight size={16} />
                   </button>
-                );
-              })(),
-              <Badge key="status" value={s.status} />,
-              <div key="open" className="button-row">
-                <button className="text-link" onClick={() => go(`students/${s.id}`)}>
-                  Lihat profil <ChevronRight size={16} />
-                </button>
-                {role === 'tutor' && (
-                  <button
-                    className="text-link danger"
-                    onClick={() => removeStudent(s.id, s.full_name)}
-                  >
-                    Padam
-                  </button>
-                )}
-              </div>,
-            ])}
+                  {role === 'tutor' && (
+                    <button
+                      className="text-link danger"
+                      onClick={() => removeStudent(s.id, s.full_name)}
+                    >
+                      Padam
+                    </button>
+                  )}
+                </div>,
+              ];
+            })}
         />
       </Card>
     );
@@ -4326,7 +4351,13 @@ export function App({
                   .map((l) => String(l.guardian_id)),
               ),
             ]
-              .map((gid) => ({ gid, kids: billingKids(gid) }))
+              .map((gid) => {
+                const kids = billingKids(gid);
+                const tutors = [
+                  ...new Set(kids.flatMap((k) => rel.tutorsByStudent.get(k.id) || [])),
+                ];
+                return { gid, kids, tutors };
+              })
               .filter(
                 (f) =>
                   f.kids.length &&
@@ -4334,6 +4365,7 @@ export function App({
                     id: '',
                     name: lookup('guardians', f.gid),
                     kids: f.kids.map((k) => k.full_name).join(' '),
+                    tutors: f.tutors.join(' '),
                   }),
               )
               .sort((a, b) => lookup('guardians', a.gid).localeCompare(lookup('guardians', b.gid)));
@@ -4359,19 +4391,28 @@ export function App({
                           </button>
                         )}
                       </header>
-                      {kids.map((k) => (
-                        <div className="family-pay-kid" key={k.id}>
-                          <span>
-                            {String(k.full_name)}
-                            <small>
-                              {programsOf(k.id)
-                                .map((p) => p.program)
-                                .join(', ')}
-                            </small>
-                          </span>
-                          <PayBox stats={payStatsOf(k.id)} compact />
-                        </div>
-                      ))}
+                      {kids.map((k) => {
+                        const kidTutors = rel.tutorsByStudent.get(k.id) || [];
+                        const kidPrograms = programsOf(k.id)
+                          .map((p) => p.program)
+                          .join(', ');
+                        return (
+                          <div className="family-pay-kid" key={k.id}>
+                            <span>
+                              {String(k.full_name)}
+                              <small>
+                                {[
+                                  kidPrograms,
+                                  kidTutors.length ? `Tutor: ${kidTutors.join(', ')}` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            </span>
+                            <PayBox stats={payStatsOf(k.id)} compact />
+                          </div>
+                        );
+                      })}
                     </section>
                   );
                 })}
@@ -4403,15 +4444,29 @@ export function App({
             <Table
               headers={['Murid', 'Program', 'Sesi dicaj', 'Harga sesi', 'Jumlah', 'Penjaga bil']}
               rows={fees
-                .filter((f) => matches({ id: f.studentId, name: f.student, program: f.program }))
-                .map((f) => [
-                  <strong key="n">{f.student}</strong>,
-                  `${f.program} (${f.minutes} minit)`,
-                  f.sessions,
-                  f.rate_sen === null ? 'Tiada harga' : formatMoney(f.rate_sen),
-                  formatMoney(f.total_sen),
-                  f.guardianId ? lookup('guardians', f.guardianId) : 'Tiada',
-                ])}
+                .filter((f) =>
+                  matches({
+                    id: f.studentId,
+                    name: f.student,
+                    program: f.program,
+                    tutor: (rel.tutorsByStudent.get(f.studentId) || []).join(' '),
+                    guardian: f.guardianId ? lookup('guardians', f.guardianId) : '',
+                  }),
+                )
+                .map((f) => {
+                  const tutors = rel.tutorsByStudent.get(f.studentId) || [];
+                  return [
+                    <span key="n" className="guardian-cell">
+                      <strong>{f.student}</strong>
+                      {tutors.length > 0 && <small>Tutor: {tutors.join(', ')}</small>}
+                    </span>,
+                    `${f.program} (${f.minutes} minit)`,
+                    f.sessions,
+                    f.rate_sen === null ? 'Tiada harga' : formatMoney(f.rate_sen),
+                    formatMoney(f.total_sen),
+                    f.guardianId ? lookup('guardians', f.guardianId) : 'Tiada',
+                  ];
+                })}
             />
             {fees.length > 0 && (
               <p className="tab-total">
@@ -4456,10 +4511,10 @@ export function App({
               ];
               const q = deferredInvoiceQuery.trim().toLowerCase();
               const items = all('invoices')
-                .filter((i) => matches({ ...i, guardian: lookup('guardians', i.guardian_id) }))
                 .map((i) => {
                   const studentIds = studentsOf(i);
                   const students = studentIds.map((id) => lookup('students', id));
+                  const tutors = tutorsOf(studentIds);
                   return {
                     i,
                     b: rel.invoiceBalanceMap.get(i.id) || {
@@ -4468,17 +4523,21 @@ export function App({
                       outstanding: Number(i.total_sen || 0),
                     },
                     students,
-                    haystack: [
-                      i.number,
-                      lookup('guardians', i.guardian_id),
-                      ...students,
-                      ...tutorsOf(studentIds),
-                    ]
+                    tutors,
+                    haystack: [i.number, lookup('guardians', i.guardian_id), ...students, ...tutors]
                       .join(' ')
                       .toLowerCase(),
                   };
                 })
-                .filter((x) => !q || x.haystack.includes(q));
+                .filter((x) =>
+                  matches({
+                    ...x.i,
+                    guardian: lookup('guardians', x.i.guardian_id),
+                    students: x.students.join(' '),
+                    tutors: x.tutors.join(' '),
+                  }),
+                )
+                .filter((x) => !q || q.split(/\s+/).every((part) => x.haystack.includes(part)));
               const isVoid = (i: Row) => i.status === 'void';
               const due = items.filter(
                 (x) => !isVoid(x.i) && (x.i.status === 'draft' || x.b.outstanding > 0),
@@ -4486,7 +4545,7 @@ export function App({
               const done = items.filter((x) => !isVoid(x.i) && !due.includes(x));
               const voided = items.filter((x) => isVoid(x.i));
               const rowsOf = (list: typeof items) =>
-                list.map(({ i, b, students }) => [
+                list.map(({ i, b, students, tutors }) => [
                   <span key="n" className="guardian-cell">
                     <strong>{String(i.number)}</strong>
                     {/^sessions:.+:\d+$/.test(String(i.idempotency_key ?? '')) && (
@@ -4495,7 +4554,13 @@ export function App({
                   </span>,
                   <span key="g" className="guardian-cell">
                     {lookup('guardians', i.guardian_id)}
-                    {students.length > 0 && <small>{students.join(', ')}</small>}
+                    {(students.length > 0 || tutors.length > 0) && (
+                      <small>
+                        {[students.join(', '), tutors.length ? `Tutor: ${tutors.join(', ')}` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    )}
                   </span>,
                   <span key="j" className="guardian-cell">
                     {formatMoney(b.invoiced)}
@@ -4628,12 +4693,39 @@ export function App({
                 <Table
                   headers={['Tarikh', 'Penjaga', 'Amaun', 'Kaedah', 'Status', 'Tindakan']}
                   rows={all('payments')
-                    .filter((p) => matches({ ...p, guardian: lookup('guardians', p.guardian_id) }))
                     .map((p) => {
+                      const sIds = rel.allStudentIdsByGuardian.get(p.guardian_id) || [];
+                      const students = [...new Set(sIds.map((id) => lookup('students', id)))];
+                      const tutors = [
+                        ...new Set(sIds.flatMap((id) => rel.tutorsByStudent.get(id) || [])),
+                      ];
+                      return { p, students, tutors };
+                    })
+                    .filter(({ p, students, tutors }) =>
+                      matches({
+                        ...p,
+                        guardian: lookup('guardians', p.guardian_id),
+                        students: students.join(' '),
+                        tutors: tutors.join(' '),
+                      }),
+                    )
+                    .map(({ p, students, tutors }) => {
                       const receipt = receiptByPayment.get(p.id);
                       return [
                         p.paid_on ? dateLabel(String(p.paid_on)) : '—',
-                        lookup('guardians', p.guardian_id),
+                        <span key="g" className="guardian-cell">
+                          {lookup('guardians', p.guardian_id)}
+                          {(students.length > 0 || tutors.length > 0) && (
+                            <small>
+                              {[
+                                students.join(', '),
+                                tutors.length ? `Tutor: ${tutors.join(', ')}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </small>
+                          )}
+                        </span>,
                         formatMoney(Number(p.amount_sen)),
                         paymentMethods.find(([v]) => v === p.method)?.[1] ?? String(p.method),
                         <Badge key="s" value={p.status} />,
@@ -4761,9 +4853,16 @@ export function App({
   // baki invois dahulu; lebihan menjadi kredit sesi; sesi dibayar yang belum dilaksanakan menjadi sesi
   // ganti tutor (migrasi 52).
   const familyPaymentForm = (gid: unknown) => {
-    const owed = billingKids(gid).reduce((n, k) => n + childDue(k.id), 0);
+    const kids = billingKids(gid);
+    const owed = kids.reduce((n, k) => n + childDue(k.id), 0);
+    const kidSummary = kids
+      .map((k) => {
+        const ts = rel.tutorsByStudent.get(k.id) || [];
+        return ts.length ? `${String(k.full_name)} (${ts.join(', ')})` : String(k.full_name);
+      })
+      .join(', ');
     setDialog({
-      title: `Sudah bayar · ${lookup('guardians', gid)}${owed ? ` · baki ${formatMoney(owed)}` : ''}`,
+      title: `Sudah bayar · ${lookup('guardians', gid)}${kidSummary ? ` · ${kidSummary}` : ''}${owed ? ` · baki ${formatMoney(owed)}` : ''}`,
       operation: 'family_payment',
       fields: [
         {
@@ -6099,8 +6198,13 @@ export function App({
                         className={`notif-item${freshNotifIds.has(n.id) ? ' fresh' : ''}`}
                         onClick={() => {
                           setMonth(n.period);
+                          setReportTab('delivery');
+                          setFocusReportTutor((prev) => ({
+                            id: n.staffId,
+                            seq: (prev?.seq || 0) + 1,
+                          }));
                           setNotifOpen(false);
-                          go('allowance');
+                          go('reports');
                         }}
                       >
                         <div className="notif-item-top">
@@ -6127,11 +6231,12 @@ export function App({
                     type="button"
                     className="text-link"
                     onClick={() => {
+                      setReportTab('delivery');
                       setNotifOpen(false);
-                      go('allowance');
+                      go('reports');
                     }}
                   >
-                    Buka Elaun tutor <ChevronRight size={16} />
+                    Buka Laporan <ChevronRight size={16} />
                   </button>
                 </div>
               </>
@@ -6331,7 +6436,11 @@ export function App({
                   <input
                     type="search"
                     aria-label="Cari rekod"
-                    placeholder="Cari rekod…"
+                    placeholder={
+                      section === 'finance' || section === 'students'
+                        ? 'Cari murid, tutor atau penjaga…'
+                        : 'Cari rekod…'
+                    }
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -6434,6 +6543,7 @@ export function App({
                   busy={busy}
                   onGenerate={() => void mutate('month_package', { billing_period: month })}
                   onGenerateFamilies={generateFamilies}
+                  focusTutor={focusReportTutor}
                 />
               )}
               {academic && reportTab === 'review' && (
@@ -6443,6 +6553,7 @@ export function App({
                   month={month}
                   demo={demo}
                   onData={setData}
+                  focusTutor={focusReportTutor}
                 />
               )}
               {role === 'tutor' && reportTab === 'class' && (

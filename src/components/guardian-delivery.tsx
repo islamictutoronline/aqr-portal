@@ -1,5 +1,5 @@
 'use client';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileArchive,
@@ -33,6 +33,8 @@ type Props = {
   // memulangkan data terkini (atau null jika gagal).
   onGenerateFamilies?: (studentIds: string[]) => Promise<Dataset | null>;
   busy?: boolean;
+  // Buka dan tatal terus ke kumpulan tutor tertentu (contoh: klik notifikasi Selesai).
+  focusTutor?: { id: string; seq: number } | null;
 };
 
 // Kongsi fail terus ke aplikasi WhatsApp hanya di telefon/tablet. Di komputer, kongsi pelayar membuka
@@ -59,6 +61,7 @@ export function GuardianDelivery({
   onGenerate,
   onGenerateFamilies,
   busy: saving,
+  focusTutor,
 }: Props) {
   const families = useMemo(() => familyBundles(data, month), [data, month]);
   // Satu PDF gabungan setiap keluarga: dikunci ikut bulan supaya pertukaran bulan tidak guna PDF lama.
@@ -68,6 +71,20 @@ export function GuardianDelivery({
     [message, setMessage] = useState(''),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState<'all' | 'ready' | 'missing' | 'sent'>('all');
+  const groupRefs = useRef<Map<string, HTMLDetailsElement>>(new Map());
+  useEffect(() => {
+    if (!focusTutor?.id) return;
+    setQuery('');
+    setFilter('all');
+    const frame = requestAnimationFrame(() => {
+      const el = groupRefs.current.get(focusTutor.id);
+      if (el) {
+        el.open = true;
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusTutor?.id, focusTutor?.seq]);
   const deferredQuery = useDeferredValue(query);
   const shareable = useMemo(canShareFiles, []);
   const outstandingByInvoice = useMemo(() => {
@@ -122,26 +139,35 @@ export function GuardianDelivery({
     }
   }
   // Jana laporan + invois bagi keluarga dipilih, kemudian sediakan PDF gabungan setiap keluarga.
-  async function generate(key: string, list: Family[]) {
+  // Untuk tindakan pukal satu tutor, keluarga yang sudah dihantar (contoh: adik-beradik sudah dijana
+  // & dihantar di bawah tutor lain) dilangkau supaya tidak dijana semula.
+  async function generate(key: string, list: Family[], skipSent = false) {
     if (!onGenerateFamilies) return;
+    const targets = skipSent ? list.filter((f) => !f.sent) : list;
+    const skipped = list.length - targets.length;
+    if (!targets.length) {
+      setMessage('Semua keluarga tutor ini sudah dijana dan dihantar — tidak perlu jana semula.');
+      return;
+    }
     setBusy(key);
     setMessage('');
     try {
-      const ids = [...new Set(list.flatMap((f) => f.children.map((c) => String(c.id))))];
+      const ids = [...new Set(targets.flatMap((f) => f.children.map((c) => String(c.id))))];
       const next = await onGenerateFamilies(ids);
       if (!next) throw new Error('Penjanaan laporan + invois gagal. Semak makluman di atas.');
       const fresh = familyBundles(next, month);
       const freshById = new Map(fresh.map((x) => [x.guardian.id, x]));
       const built: Record<string, File> = {};
-      for (const f of list) {
+      for (const f of targets) {
         const nf = freshById.get(f.guardian.id);
         if (nf) built[fileKey(String(f.guardian.id))] = await build(nf, next);
       }
       setFiles((x) => ({ ...x, ...built }));
+      const skipNote = skipped ? ` (${skipped} keluarga sudah dihantar dilangkau)` : '';
       setMessage(
-        list.length === 1
-          ? `Laporan diluluskan, invois dijana dan PDF ${String(list[0].guardian.full_name)} sedia.`
-          : `${Object.keys(built).length} PDF keluarga sedia (laporan diluluskan + invois).`,
+        targets.length === 1 && !skipped
+          ? `Laporan diluluskan, invois dijana dan PDF ${String(targets[0].guardian.full_name)} sedia.`
+          : `${Object.keys(built).length} PDF keluarga sedia (laporan diluluskan + invois)${skipNote}.`,
       );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'PDF gagal disediakan. Cuba lagi.');
@@ -272,10 +298,25 @@ export function GuardianDelivery({
   );
   const groups = useMemo(() => familiesByTutor(data, visibleFamilies), [data, visibleFamilies]);
   // Tindakan kumpulan meliputi semua keluarga tutor itu, walaupun carian/tapisan sedang aktif.
+  const allGroups = useMemo(() => familiesByTutor(data, families), [data, families]);
   const tutorFamiliesMap = useMemo(
-    () => new Map(familiesByTutor(data, families).map((x) => [x.id, x.families])),
-    [data, families],
+    () => new Map(allGroups.map((x) => [x.id, x.families])),
+    [allGroups],
   );
+  // Peta penjaga -> senarai tutor bagi menandakan keluarga adik-beradik yang dikongsi antara tutor.
+  const tutorsByGuardian = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }[]>();
+    for (const g of allGroups) {
+      if (g.id === 'none') continue;
+      for (const f of g.families) {
+        const gid = String(f.guardian.id);
+        const list = map.get(gid);
+        if (list) list.push({ id: g.id, name: g.name });
+        else map.set(gid, [{ id: g.id, name: g.name }]);
+      }
+    }
+    return map;
+  }, [allGroups]);
   const familiesOf = (id: string) => tutorFamiliesMap.get(id) || [];
   const searching = !!deferredQuery.trim() || filter !== 'all';
   const statusTag = {
@@ -285,11 +326,23 @@ export function GuardianDelivery({
   } as const;
 
   // Satu baris ringkas setiap keluarga: penjaga, tag dokumen, status dan tindakan.
-  const familyRow = (f: Family) => {
+  const familyRow = (f: Family, currentTutorId: string) => {
     const gid = String(f.guardian.id);
     const prepared = files[fileKey(gid)];
     const complete = !f.missing.length;
     const [tone, label] = statusTag[stateOf(f)];
+    const otherTutors = (tutorsByGuardian.get(gid) || [])
+      .filter((t) => t.id !== currentTutorId)
+      .map((t) => t.name);
+    const siblingNote = f.sent
+      ? otherTutors.length
+        ? `Adik-beradik bersama ${otherTutors.join(', ')} · sudah dijana & dihantar (tidak perlu jana semula)`
+        : 'Sudah dijana & dihantar'
+      : otherTutors.length
+        ? complete
+          ? `Adik-beradik bersama ${otherTutors.join(', ')} · laporan & invois sudah dijana`
+          : `Adik-beradik bersama ${otherTutors.join(', ')}`
+        : '';
     return (
       <div className={`family-row is-${stateOf(f)}`} key={gid}>
         <div className="family-who">
@@ -308,6 +361,7 @@ export function GuardianDelivery({
           ) : (
             <span className="tag warn">Tiada no. WhatsApp</span>
           )}
+          {siblingNote && <small className="family-shared-note">{siblingNote}</small>}
         </div>
         <div className="family-tags">
           {f.children.map((c) => {
@@ -345,7 +399,7 @@ export function GuardianDelivery({
           )}
           {!prepared ? (
             <button
-              className="primary"
+              className={f.sent ? undefined : 'primary'}
               disabled={!complete || !!busy}
               title={complete ? '' : f.missing.join(' · ')}
               onClick={() => void prepare(f)}
@@ -355,7 +409,7 @@ export function GuardianDelivery({
             </button>
           ) : (
             <>
-              <button className="primary" onClick={() => download(f)}>
+              <button className={f.sent ? undefined : 'primary'} onClick={() => download(f)}>
                 <Download size={15} />
                 Muat turun PDF
               </button>
@@ -382,7 +436,7 @@ export function GuardianDelivery({
                 .catch((e: Error) => setMessage(e.message))
             }
           >
-            {f.sent ? 'Dihantar ✓' : 'Tandakan dihantar'}
+            {f.sent ? 'Sudah dijana & dihantar ✓' : 'Tandakan dihantar'}
           </button>
         </div>
       </div>
@@ -447,11 +501,19 @@ export function GuardianDelivery({
       <div className="tutor-groups">
         {groups.map((g) => {
           const st = (k: string) => g.families.filter((f) => stateOf(f) === k).length;
+          const allGroupFamilies = familiesOf(g.id);
+          const pendingToGenerate = allGroupFamilies.filter((f) => !f.sent);
+          const focused = focusTutor?.id === g.id;
           return (
             <details
-              className="tutor-group delivery-group"
-              key={`${g.id}-${searching ? 'open' : 'closed'}`}
-              open={searching}
+              ref={(el) => {
+                if (el) groupRefs.current.set(g.id, el);
+                else groupRefs.current.delete(g.id);
+              }}
+              data-tutor-id={g.id}
+              className={`tutor-group delivery-group${focused ? ' is-focused' : ''}`}
+              key={`${g.id}-${searching ? 'open' : focused ? `focus-${focusTutor?.seq}` : 'closed'}`}
+              open={searching || focused}
             >
               <summary>
                 <span className="tutor-group-name">{g.name}</span>
@@ -467,22 +529,31 @@ export function GuardianDelivery({
               <div className="button-row delivery-group-actions">
                 {onGenerateFamilies && (
                   <button
-                    disabled={!!busy || saving}
-                    onClick={() => void generate(`group-${g.id}`, familiesOf(g.id))}
+                    disabled={!!busy || saving || !pendingToGenerate.length}
+                    title={
+                      pendingToGenerate.length
+                        ? 'Jana laporan & invois bagi keluarga belum dihantar'
+                        : 'Semua keluarga tutor ini sudah dijana dan dihantar'
+                    }
+                    onClick={() => void generate(`group-${g.id}`, allGroupFamilies, true)}
                   >
                     <RefreshCw size={15} />
-                    {busy === `group-${g.id}` ? 'Menjana…' : 'Jana semua (tutor ini)'}
+                    {busy === `group-${g.id}`
+                      ? 'Menjana…'
+                      : pendingToGenerate.length
+                        ? 'Jana semua (tutor ini)'
+                        : 'Semua sudah dihantar ✓'}
                   </button>
                 )}
                 <button
-                  disabled={!!busy || !familiesOf(g.id).some((f) => !f.missing.length)}
-                  onClick={() => void zipGroup(g.name, familiesOf(g.id))}
+                  disabled={!!busy || !allGroupFamilies.some((f) => !f.missing.length)}
+                  onClick={() => void zipGroup(g.name, allGroupFamilies)}
                 >
                   <FileArchive size={15} />
                   {busy === `zip-${g.name}` ? 'Menyediakan…' : 'Muat turun semua PDF (ZIP)'}
                 </button>
               </div>
-              <div className="family-rows">{g.families.map(familyRow)}</div>
+              <div className="family-rows">{g.families.map((f) => familyRow(f, g.id))}</div>
             </details>
           );
         })}
