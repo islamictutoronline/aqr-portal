@@ -6,6 +6,7 @@ import {
   FileText,
   MessageCircle,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
 } from 'lucide-react';
@@ -208,7 +209,7 @@ export function GuardianDelivery({
     }
   }
 
-  async function markSent(f: Family) {
+  async function updateDeliveryStatus(f: Family, deliveryStatus: 'sent' | 'prepared') {
     const gid = String(f.guardian.id);
     setBusy(`sent-${gid}`);
     try {
@@ -225,7 +226,7 @@ export function GuardianDelivery({
               id: `delivery-${String(r.id)}`,
               report_id: r.id,
               guardian_id: f.guardian.id,
-              status: 'sent',
+              status: deliveryStatus,
               updated_at: new Date().toISOString(),
             })),
           ],
@@ -239,7 +240,7 @@ export function GuardianDelivery({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               operation: 'report_delivery',
-              payload: { report: r.id, guardian: f.guardian.id, delivery_status: 'sent' },
+              payload: { report: r.id, guardian: f.guardian.id, delivery_status: deliveryStatus },
             }),
           });
           if (!res.ok) throw new Error('Status penghantaran tidak dapat disimpan');
@@ -251,6 +252,9 @@ export function GuardianDelivery({
       setBusy('');
     }
   }
+
+  const markSent = (f: Family) => updateDeliveryStatus(f, 'sent');
+  const reopenSent = (f: Family) => updateDeliveryStatus(f, 'prepared');
 
   const download = (f: Family) => {
     const file = files[fileKey(String(f.guardian.id))];
@@ -438,6 +442,22 @@ export function GuardianDelivery({
           >
             {f.sent ? 'Sudah dijana & dihantar ✓' : 'Tandakan dihantar'}
           </button>
+          {f.sent && (
+            <button
+              type="button"
+              className="reopen-sent-btn"
+              disabled={!!busy || saving}
+              title="Buka semula status dihantar"
+              aria-label={`Buka semula status dihantar untuk ${String(f.guardian.full_name)}`}
+              onClick={() =>
+                void reopenSent(f)
+                  .then(() => setMessage(`Status dihantar dibuka semula: ${String(f.guardian.full_name)}.`))
+                  .catch((e: Error) => setMessage(e.message))
+              }
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
     );

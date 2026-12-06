@@ -3671,6 +3671,21 @@ label {
   padding: 6px 12px;
   font-size: 13px;
 }
+.family-actions button.reopen-sent-btn {
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  color: #dc2626;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+.family-actions button.reopen-sent-btn:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
 @media (max-width: 1100px) {
   .family-row {
     grid-template-columns: 1fr auto;
