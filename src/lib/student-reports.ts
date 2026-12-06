@@ -10,6 +10,15 @@ import {
 } from './core';
 import { BrandBytes, loadBrandBytes } from './brand';
 import { Reading, hasReading, readingLabel, readingShort } from './quran';
+import {
+  createPdfTextEngine,
+  detectBaseDir,
+  loadReportFont,
+  type PdfFontBundle,
+  type TextDir,
+} from './pdf-text';
+
+export { loadReportFont };
 export type StudentSnapshot = {
   student_name: string;
   period: string;
@@ -26,24 +35,7 @@ export type StudentSnapshot = {
   // Rumusan bebas tutor untuk bulan ini (pilihan).
   tutor_remark?: string | null;
 };
-const fontCache = new Map<string, Promise<Uint8Array>>();
-export function loadReportFont(file: 'report-latin.woff' | 'report-latin-bold.woff') {
-  let pending = fontCache.get(file);
-  if (!pending) {
-    pending = fetch(new URL(`fonts/${file}`, document.baseURI))
-      .then((r) => {
-        if (!r.ok) throw new Error(`Fon laporan tidak dapat dimuatkan (${file})`);
-        return r.arrayBuffer();
-      })
-      .then((buf) => new Uint8Array(buf))
-      .catch((err) => {
-        fontCache.delete(file);
-        throw err;
-      });
-    fontCache.set(file, pending);
-  }
-  return pending;
-}
+
 // Snapshot daripada data yang dimuatkan (skop RLS). Demo, dan rekod kelas tutor; laporan rasmi
 // yang dihantar kepada ibu bapa tetap dibina oleh pangkalan data (prepare_student_report).
 export function demoSnapshot(data: Dataset, student: Row, period: string): StudentSnapshot {
@@ -114,6 +106,12 @@ const attendanceLabels: Record<string, string> = {
   excused: 'Cuti bermaklum',
   makeup: 'Ganti',
 };
+const paymentMethodLabels: Record<string, string> = {
+  bank_transfer: 'Pindahan bank',
+  duitnow_qr: 'DuitNow QR',
+  cash: 'Tunai',
+  other: 'Lain-lain',
+};
 const malayDays = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
 export { monthLabel };
 // Waktu Malaysia (UTC+8) tanpa bergantung pada zon masa peranti.
@@ -175,24 +173,26 @@ export async function reportPdf(
   fontBytes?: Uint8Array,
   boldBytes?: Uint8Array,
   brand?: BrandBytes,
+  arabicBytes?: Uint8Array,
+  arabicBoldBytes?: Uint8Array,
 ) {
   const title = approved === 'tutor' ? 'Laporan Kelas Bulanan' : 'Laporan Pembelajaran Bulanan';
   const { PDFDocument, rgb, degrees } = await import('pdf-lib');
-  const fontkit = (await import('@pdf-lib/fontkit')).default;
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
-  // Fon setempat sahaja; dicache dalam memori supaya ZIP berbilang PDF tidak mengulangi fetch.
-  const [regularBytes, boldBytesLoaded, brandLoaded] = await Promise.all([
-    fontBytes ? Promise.resolve(fontBytes) : loadReportFont('report-latin.woff'),
-    boldBytes
-      ? Promise.resolve(boldBytes)
-      : fontBytes
-        ? Promise.resolve(fontBytes)
-        : loadReportFont('report-latin-bold.woff'),
+  const narrative = reportNarrative(snapshot);
+  const allTexts: (string | null | undefined)[] = [
+    snapshot.student_name,
+    narrative,
+    snapshot.tutor_remark,
+    ...snapshot.attendance.flatMap((a) => [a.class_name, a.topic]),
+    ...snapshot.feedback.map((f) => f.text),
+    ...snapshot.progress.map((p) => p.notes),
+  ];
+  const bundle: PdfFontBundle = { fontBytes, boldBytes, arabicBytes, arabicBoldBytes };
+  const [t, brandLoaded] = await Promise.all([
+    createPdfTextEngine(doc, allTexts, bundle),
     brand ? Promise.resolve(brand) : fontBytes ? Promise.resolve({}) : loadBrandBytes(),
   ]);
-  const font = await doc.embedFont(regularBytes, { subset: true });
-  const bold = await doc.embedFont(boldBytesLoaded, { subset: true });
   const logos = await embedBrand(doc, brandLoaded);
   const C = {
     navy: rgb(0.071, 0.263, 0.239),
@@ -209,79 +209,69 @@ export async function reportPdf(
   const W = 595.28,
     H = 841.89,
     M = 44,
-    CW = W - 2 * M;
+    CW = W - 2 * M,
+    SAFE_BOTTOM = 68;
   const month = monthLabel(snapshot.period);
-  type Font = typeof font;
-  const wrap = (text: string, size: number, f: Font, width: number) => {
-    const lines: string[] = [];
-    let current = '';
-    for (const word of text
-      .replace(/[\r\n]+/g, ' ')
-      .split(/\s+/)
-      .filter(Boolean)) {
-      const next = current ? `${current} ${word}` : word;
-      if (f.widthOfTextAtSize(next, size) <= width) {
-        current = next;
-        continue;
-      }
-      if (current) lines.push(current);
-      current = '';
-      // Perkataan panjang tanpa ruang dipotong supaya tidak melimpah halaman.
-      for (const ch of word) {
-        if (f.widthOfTextAtSize(current + ch, size) > width) {
-          lines.push(current);
-          current = '';
-        }
-        current += ch;
-      }
-    }
-    if (current) lines.push(current);
-    return lines.length ? lines : [''];
-  };
   let page = doc.addPage([W, H]);
   let y = H;
-  const text = (t: string, x: number, yy: number, size: number, f: Font = font, color = C.navy) =>
-    page.drawText(t, { x, y: yy, size, font: f, color });
-  const right = (t: string, xr: number, yy: number, size: number, f: Font = font, color = C.navy) =>
-    text(t, xr - f.widthOfTextAtSize(t, size), yy, size, f, color);
+  const text = (
+    str: string,
+    x: number,
+    yy: number,
+    size: number,
+    weight: 'regular' | 'bold' = 'regular',
+    color = C.navy,
+    opts?: {
+      align?: 'left' | 'right' | 'center' | 'auto';
+      maxWidth?: number;
+      dir?: TextDir | 'auto';
+    },
+  ) => t.draw(page, str, x, yy, size, weight, color, opts);
+  const right = (
+    str: string,
+    xr: number,
+    yy: number,
+    size: number,
+    weight: 'regular' | 'bold' = 'regular',
+    color = C.navy,
+    dir: TextDir | 'auto' = 'auto',
+  ) => t.drawRight(page, str, xr, yy, size, weight, color, dir);
+
   const continuationHeader = () => {
     page.drawRectangle({ x: 0, y: H - 34, width: W, height: 34, color: C.navy });
-    text(`AQR · ${title}`, M, H - 22, 9, bold, C.white);
-    right(`${snapshot.student_name} · ${month}`, W - M, H - 22, 9, font, C.white);
+    const leftLabel = `AQR · ${title}`;
+    const leftW = text(leftLabel, M, H - 22, 9, 'bold', C.white, { dir: 'ltr' });
+    const suffix = ` · ${month}`;
+    const suffixW = t.measure(suffix, 9, 'regular', 'ltr');
+    const availNameW = Math.max(40, CW - leftW - 18 - suffixW);
+    const nameDir = detectBaseDir(snapshot.student_name);
+    const fittedName = t.fit(snapshot.student_name, 9, 'regular', availNameW, nameDir);
+    right(suffix, W - M, H - 22, 9, 'regular', C.white, 'ltr');
+    right(fittedName, W - M - suffixW, H - 22, 9, 'regular', C.white, nameDir);
     y = H - 60;
   };
   const ensure = (space: number) => {
-    if (y - space < 70) {
+    if (y - space < SAFE_BOTTOM) {
       page = doc.addPage([W, H]);
       continuationHeader();
       return true;
     }
     return false;
   };
-  const section = (title: string) => {
-    ensure(40);
+  const section = (heading: string, minFollowing = 20) => {
+    ensure(34 + minFollowing);
     y -= 8;
-    text(title, M, y, 13, bold);
+    text(heading, M, y, 13, 'bold');
     page.drawRectangle({ x: M, y: y - 7, width: 28, height: 2.5, color: C.gold });
     y -= 22;
   };
+
   // --- Jalur tajuk
   page.drawRectangle({ x: 0, y: H - 112, width: W, height: 112, color: C.navy });
   page.drawRectangle({ x: 0, y: H - 116, width: W, height: 4, color: C.gold });
   // Lambang AQR lutsinar terus di atas jalur tajuk (tanpa kotak).
   const tx = logos.aqr ? M + 78 : M;
   if (logos.aqr) page.drawImage(logos.aqr, { x: M, y: H - 104, width: 62, height: 73 });
-  text('AKADEMI AL-QURAN AR-RIYADH', tx, H - 40, 9, bold, C.gold);
-  text(title, tx, H - 68, 21, bold, C.white);
-  text(
-    'Rekod kehadiran dan perkembangan individu murid',
-    tx,
-    H - 88,
-    9.5,
-    font,
-    rgb(0.8, 0.84, 0.88),
-  );
-  right(month, W - M, H - 52, 14, bold, C.white);
   const badge = demo
     ? 'DEMO'
     : approved === 'tutor'
@@ -289,7 +279,16 @@ export async function reportPdf(
       : approved
         ? 'DILULUSKAN'
         : 'DRAF';
-  const bw = bold.widthOfTextAtSize(badge, 8.5) + 18;
+  const monthW = t.measure(month, 13.5, 'bold', 'ltr');
+  const bw = t.measure(badge, 8.5, 'bold', 'ltr') + 18;
+  const titleMaxW = W - M - Math.max(monthW, bw) - 16 - tx;
+  const titleSize = t.fitSize(title, 20, 14, 'bold', titleMaxW);
+  const subText = 'Rekod kehadiran dan perkembangan individu murid';
+  const subSize = t.fitSize(subText, 9.5, 8, 'regular', W - M - bw - 16 - tx);
+  text('AKADEMI AL-QURAN AR-RIYADH', tx, H - 40, 9, 'bold', C.gold, { dir: 'ltr' });
+  text(title, tx, H - 68, titleSize, 'bold', C.white, { dir: 'ltr' });
+  text(subText, tx, H - 88, subSize, 'regular', rgb(0.8, 0.84, 0.88), { dir: 'ltr' });
+  right(month, W - M, H - 52, 13.5, 'bold', C.white, 'ltr');
   page.drawRectangle({
     x: W - M - bw,
     y: H - 84,
@@ -297,9 +296,10 @@ export async function reportPdf(
     height: 18,
     color: approved && !demo ? C.teal : C.gold,
   });
-  text(badge, W - M - bw + 9, H - 78, 8.5, bold, C.white);
+  text(badge, W - M - bw + 9, H - 78, 8.5, 'bold', C.white, { dir: 'ltr' });
   y = H - 140;
-  // --- Kad murid
+
+  // --- Kad murid (nama panjang dibalut kemas dengan tinggi dinamik tanpa bertindih PROGRAM)
   const programs = [
     ...new Set(
       snapshot.attendance.map(
@@ -307,23 +307,60 @@ export async function reportPdf(
       ),
     ),
   ].filter(Boolean);
+  const nameX = M + 18;
+  const nameW = 278;
+  const progX = M + 312;
+  const progW = CW - 328;
+  const nameDir = detectBaseDir(snapshot.student_name);
+  let nameSize = 15;
+  let nameLineH = 19;
+  let nameLines = t.wrap(snapshot.student_name, nameSize, 'bold', nameW, nameDir);
+  if (nameLines.length > 1) {
+    nameSize = 13;
+    nameLineH = 17;
+    nameLines = t.wrap(snapshot.student_name, nameSize, 'bold', nameW, nameDir);
+  }
+  if (nameLines.length > 2) {
+    nameSize = 11.5;
+    nameLineH = 15.5;
+    nameLines = t.wrap(snapshot.student_name, nameSize, 'bold', nameW, nameDir);
+  }
+  const progStr = programs.join(', ') || '—';
+  const progDir = detectBaseDir(progStr);
+  const progLineH = 14.5;
+  const progLines = t.wrap(progStr, 10.5, 'bold', progW, progDir);
+  const nameBlockH = nameLines.length * nameLineH;
+  const progBlockH = progLines.length * progLineH;
+  const cardH = Math.max(64, Math.max(nameBlockH, progBlockH) + 34);
+
   page.drawRectangle({
     x: M,
-    y: y - 64,
+    y: y - cardH,
     width: CW,
-    height: 64,
+    height: cardH,
     color: C.ivory,
     borderColor: C.line,
     borderWidth: 0.8,
   });
-  page.drawRectangle({ x: M, y: y - 64, width: 4, height: 64, color: C.gold });
-  text('NAMA MURID', M + 18, y - 18, 7.5, bold, C.slate);
-  text(snapshot.student_name, M + 18, y - 38, 16, bold);
-  text('PROGRAM', M + 310, y - 18, 7.5, bold, C.slate);
-  wrap(programs.join(', ') || '—', 11, bold, CW - 330)
-    .slice(0, 2)
-    .forEach((l, i) => text(l, M + 310, y - 36 - i * 14, 11, bold));
-  y -= 86;
+  page.drawRectangle({ x: M, y: y - cardH, width: 4, height: cardH, color: C.gold });
+  text('NAMA MURID', nameX, y - 18, 7.5, 'bold', C.slate, { dir: 'ltr' });
+  nameLines.forEach((l, i) =>
+    text(l, nameX, y - 37 - i * nameLineH, nameSize, 'bold', C.navy, {
+      align: 'left',
+      maxWidth: nameW,
+      dir: nameDir,
+    }),
+  );
+  text('PROGRAM', progX, y - 18, 7.5, 'bold', C.slate, { dir: 'ltr' });
+  progLines.forEach((l, i) =>
+    text(l, progX, y - 36 - i * progLineH, 10.5, 'bold', C.navy, {
+      align: 'left',
+      maxWidth: progW,
+      dir: progDir,
+    }),
+  );
+  y -= cardH + 22;
+
   // --- Kotak ringkasan
   const total = snapshot.attendance.length;
   const attended = snapshot.attendance.filter((a) => ATTENDED.includes(a.status)).length;
@@ -345,176 +382,316 @@ export async function reportPdf(
       borderColor: C.line,
       borderWidth: 0.8,
     });
-    text(label, x + 12, y - 18, 7.5, bold, C.slate);
-    text(value, x + 12, y - 44, 20, bold, i === 2 ? C.teal : C.navy);
+    text(label, x + 12, y - 18, 7.5, 'bold', C.slate, { dir: 'ltr' });
+    text(value, x + 12, y - 44, 20, 'bold', i === 2 ? C.teal : C.navy, { dir: 'ltr' });
   });
   y -= 82;
+
   // --- Ringkasan bertulis
-  section('Ringkasan');
-  for (const l of wrap(reportNarrative(snapshot), 10.5, font, CW)) {
-    ensure(16);
-    text(l, M, y, 10.5, font);
-    y -= 16;
+  section('Ringkasan', 32);
+  for (const l of t.wrap(narrative, 10.5, 'regular', CW, 'ltr')) {
+    ensure(16.5);
+    text(l, M, y, 10.5, 'regular', C.navy, { dir: 'ltr' });
+    y -= 16.5;
   }
   y -= 10;
-  // Rumusan tutor: ayat tutor sendiri, dipaparkan dalam kotak petikan.
+
+  // Rumusan tutor: ayat tutor sendiri, dipaparkan dalam kotak petikan yang selamat merentas halaman.
   if (snapshot.tutor_remark) {
-    section('Rumusan tutor');
-    const lines = snapshot.tutor_remark
-      .split(/\n+/)
-      .flatMap((para) => wrap(para, 10.5, font, CW - 28));
-    const boxH = lines.length * 16 + 18;
-    ensure(Math.min(boxH, 200));
-    page.drawRectangle({ x: M, y: y - boxH + 14, width: CW, height: boxH, color: C.ivory });
-    page.drawRectangle({ x: M, y: y - boxH + 14, width: 3, height: boxH, color: C.teal });
-    y -= 4;
-    for (const l of lines) {
-      ensure(16);
-      text(l, M + 16, y, 10.5, font);
-      y -= 16;
+    section('Rumusan tutor', 40);
+    const remarkLineH = 16.5;
+    const remarkW = CW - 28;
+    const remarkLines: { text: string; dir: TextDir; gapBefore: number }[] = [];
+    const paras = snapshot.tutor_remark
+      .split(/\r?\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    paras.forEach((para, pi) => {
+      const pDir = detectBaseDir(para);
+      t.wrap(para, 10.5, 'regular', remarkW, pDir).forEach((l, li) => {
+        remarkLines.push({ text: l, dir: pDir, gapBefore: pi > 0 && li === 0 ? 6 : 0 });
+      });
+    });
+
+    let idx = 0;
+    while (idx < remarkLines.length) {
+      ensure(remarkLineH + 22);
+      const startIdx = idx;
+      let usedH = 0;
+      while (idx < remarkLines.length) {
+        const extra = idx > startIdx ? remarkLines[idx].gapBefore : 0;
+        const step = extra + remarkLineH;
+        if (idx > startIdx && y - (usedH + step + 18) < SAFE_BOTTOM) break;
+        usedH += step;
+        idx++;
+      }
+      const boxH = usedH + 18;
+      page.drawRectangle({ x: M, y: y - boxH + 14, width: CW, height: boxH, color: C.ivory });
+      page.drawRectangle({ x: M, y: y - boxH + 14, width: 3, height: boxH, color: C.teal });
+      let ly = y - 4;
+      for (let k = startIdx; k < idx; k++) {
+        if (k > startIdx && remarkLines[k].gapBefore) ly -= remarkLines[k].gapBefore;
+        text(remarkLines[k].text, M + 16, ly, 10.5, 'regular', C.navy, {
+          align: 'auto',
+          maxWidth: remarkW,
+          dir: remarkLines[k].dir,
+        });
+        ly -= remarkLineH;
+      }
+      y -= boxH + 8;
     }
-    y -= 12;
+    y -= 4;
   }
+
   // Rekod kelas tutor tiada invois: rujuk admin untuk jumlah yuran.
   if (approved === 'tutor') {
-    ensure(44);
-    page.drawRectangle({ x: M, y: y - 22, width: CW, height: 34, color: C.ivory });
-    page.drawRectangle({ x: M, y: y - 22, width: 3, height: 34, color: C.gold });
-    text('Nota:', M + 14, y - 9, 9.5, bold);
-    text(
-      'Laporan ini merekod kelas yang dijalankan sahaja. Untuk jumlah yuran, sila rujuk admin AQR.',
-      M + 48,
-      y - 9,
-      9.5,
-      font,
-      C.slate,
+    const noteText =
+      'Laporan ini merekod kelas yang dijalankan sahaja. Untuk jumlah yuran, sila rujuk admin AQR.';
+    const noteLines = t.wrap(noteText, 9.5, 'regular', CW - 62, 'ltr');
+    const noteH = Math.max(32, noteLines.length * 14 + 16);
+    ensure(noteH + 12);
+    page.drawRectangle({ x: M, y: y - noteH + 12, width: CW, height: noteH, color: C.ivory });
+    page.drawRectangle({ x: M, y: y - noteH + 12, width: 3, height: noteH, color: C.gold });
+    text('Nota:', M + 14, y - 7, 9.5, 'bold', C.navy, { dir: 'ltr' });
+    noteLines.forEach((l, i) =>
+      text(l, M + 48, y - 7 - i * 14, 9.5, 'regular', C.slate, { dir: 'ltr' }),
     );
-    y -= 46;
+    y -= noteH + 12;
   }
-  // --- Jadual kehadiran
-  section('Rekod kehadiran');
-  // Lajur BACAAN (Iqra'/al-Quran) dan/atau TOPIK (program teori) hanya jika ada direkod.
+
+  // --- Jadual kehadiran (lajur seimbang, pembalutan pelbagai baris, tiada pemotongan senyap)
   const anyReading = snapshot.attendance.some((a) => hasReading(a.reading));
   const anyTopic = snapshot.attendance.some((a) => a.topic);
   const withReading = anyReading || anyTopic;
   const detailHeader = anyReading && anyTopic ? 'BACAAN / TOPIK' : anyReading ? 'BACAAN' : 'TOPIK';
   const cols: [string, number][] = withReading
     ? [
-        ['BIL', 26],
-        ['TARIKH', 66],
-        ['HARI', 52],
-        ['MASA', 58],
-        ['PROGRAM', CW - 26 - 66 - 52 - 58 - 138 - 90],
-        [detailHeader, 138],
-        ['KEHADIRAN', 90],
+        ['BIL', 22],
+        ['TARIKH', 62],
+        ['HARI', 44],
+        ['MASA', 60],
+        ['PROGRAM', 100],
+        [detailHeader, CW - 22 - 62 - 44 - 60 - 100 - 78],
+        ['KEHADIRAN', 78],
       ]
     : [
-        ['BIL', 32],
-        ['TARIKH', 78],
-        ['HARI', 64],
+        ['BIL', 28],
+        ['TARIKH', 72],
+        ['HARI', 60],
         ['MASA', 66],
-        ['PROGRAM', CW - 32 - 78 - 64 - 66 - 84],
-        ['KEHADIRAN', 84],
+        ['PROGRAM', CW - 28 - 72 - 60 - 66 - 92],
+        ['KEHADIRAN', 92],
       ];
   const statusCol = cols.length - 1;
+  const cellPad = 5;
+  const cellSize = withReading ? 8.5 : 9;
+  const cellLineH = withReading ? 12.5 : 13;
+
+  type PreparedRow = {
+    status: string;
+    cells: { lines: string[]; dir: TextDir; weight: 'regular' | 'bold'; color: typeof C.navy }[];
+    rowH: number;
+  };
+
+  const preparedRows: PreparedRow[] = snapshot.attendance.map((a, i) => {
+    const { day, time } = klParts(a.date);
+    const statusLabel = attendanceLabels[a.status] || a.status;
+    const program = a.class_name.split(' · ').slice(1).join(' · ') || a.class_name;
+    const detailText = [readingShort(a.reading), a.topic].filter(Boolean).join(' · ') || '—';
+    const values = [
+      String(i + 1),
+      dateLabel(a.date),
+      day,
+      time,
+      program,
+      ...(withReading ? [detailText] : []),
+      statusLabel,
+    ];
+    const cells = values.map((v, k) => {
+      const [, w] = cols[k];
+      const weight: 'regular' | 'bold' = k === statusCol ? 'bold' : 'regular';
+      const dir = detectBaseDir(v);
+      const lines = t.wrap(v, cellSize, weight, Math.max(12, w - cellPad * 2), dir);
+      const color =
+        k === statusCol
+          ? a.status === 'absent'
+            ? C.red
+            : a.status === 'excused'
+              ? C.slate
+              : a.status === 'late'
+                ? C.amber
+                : C.teal
+          : C.navy;
+      return { lines, dir, weight, color };
+    });
+    const maxLines = Math.max(1, ...cells.map((c) => c.lines.length));
+    const rowH = Math.max(21, maxLines * cellLineH + 9);
+    return { status: a.status, cells, rowH };
+  });
+
+  const headerH = 22;
+  section('Rekod kehadiran', preparedRows.length ? headerH + preparedRows[0].rowH : 22);
   const tableHeader = () => {
-    page.drawRectangle({ x: M, y: y - 8, width: CW, height: 22, color: C.ivory });
-    let x = M + 8;
+    page.drawRectangle({ x: M, y: y - headerH + 14, width: CW, height: headerH, color: C.ivory });
+    let x = M;
     cols.forEach(([h, w]) => {
-      text(h, x, y, 7.5, bold, C.slate);
+      text(h, x + cellPad, y, 7.5, 'bold', C.slate, { dir: 'ltr' });
       x += w;
     });
-    y -= 24;
+    y -= headerH + 2;
   };
-  if (!snapshot.attendance.length) {
-    text('Tiada rekod kehadiran bagi bulan ini.', M, y, 10.5, font, C.slate);
+  if (!preparedRows.length) {
+    text('Tiada rekod kehadiran bagi bulan ini.', M, y, 10.5, 'regular', C.slate, { dir: 'ltr' });
     y -= 20;
   } else {
     tableHeader();
-    snapshot.attendance.forEach((a, i) => {
-      if (ensure(22)) tableHeader();
-      if (i % 2) page.drawRectangle({ x: M, y: y - 7, width: CW, height: 21, color: C.zebra });
-      const { day, time } = klParts(a.date);
-      const status = attendanceLabels[a.status] || a.status;
-      const program = a.class_name.split(' · ').slice(1).join(' · ') || a.class_name;
-      const values = [
-        String(i + 1),
-        dateLabel(a.date),
-        day,
-        time,
-        program,
-        ...(withReading ? [readingShort(a.reading) || a.topic || '—'] : []),
-        status,
-      ];
-      let x = M + 8;
-      values.forEach((v, k) => {
+    preparedRows.forEach((row, i) => {
+      if (ensure(row.rowH)) tableHeader();
+      const rowTop = y + 10;
+      const rowBottom = rowTop - row.rowH;
+      if (i % 2) {
+        page.drawRectangle({ x: M, y: rowBottom, width: CW, height: row.rowH, color: C.zebra });
+      }
+      let x = M;
+      row.cells.forEach((cell, k) => {
         const [, w] = cols[k];
-        const size = withReading && k === statusCol - 1 ? 8.5 : 9.5;
-        const clipped = wrap(v, size, k === statusCol ? bold : font, w - 10)[0];
-        const color =
-          k === statusCol
-            ? a.status === 'absent'
-              ? C.red
-              : a.status === 'excused'
-                ? C.slate
-                : a.status === 'late'
-                  ? C.amber
-                  : C.teal
-            : C.navy;
-        text(clipped, x, y, size, k === statusCol ? bold : font, color);
+        const innerW = Math.max(12, w - cellPad * 2);
+        cell.lines.forEach((line, li) => {
+          text(line, x + cellPad, y - li * cellLineH, cellSize, cell.weight, cell.color, {
+            align: 'left',
+            maxWidth: innerW,
+            dir: cell.dir,
+          });
+        });
         x += w;
       });
       page.drawLine({
-        start: { x: M, y: y - 7 },
-        end: { x: M + CW, y: y - 7 },
+        start: { x: M, y: rowBottom },
+        end: { x: M + CW, y: rowBottom },
         thickness: 0.5,
         color: C.line,
       });
-      y -= 21;
+      y -= row.rowH;
     });
   }
   y -= 12;
-  // --- Ulasan tutor
-  section('Ulasan pembelajaran tutor');
+
+  // --- Ulasan tutor (selamat merentas halaman dan menyokong teks Arab/BiDi)
+  section('Ulasan pembelajaran tutor', 30);
   if (!snapshot.feedback.length) {
-    text('Belum ada ulasan diterbitkan bagi bulan ini.', M, y, 10.5, font, C.slate);
+    text('Belum ada ulasan diterbitkan bagi bulan ini.', M, y, 10.5, 'regular', C.slate, {
+      dir: 'ltr',
+    });
     y -= 20;
   }
   snapshot.feedback.forEach((f) => {
-    const lines = wrap(f.text, 10, font, CW - 18);
-    ensure(20 + lines.length * 14);
-    const top = y + 10;
+    const fbW = CW - 18;
+    const fbLineH = 15;
+    const fbLines: { text: string; dir: TextDir; gapBefore: number }[] = [];
+    f.text
+      .split(/\r?\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .forEach((para, pi) => {
+        const pDir = detectBaseDir(para);
+        t.wrap(para, 10, 'regular', fbW, pDir).forEach((l, li) => {
+          fbLines.push({ text: l, dir: pDir, gapBefore: pi > 0 && li === 0 ? 5 : 0 });
+        });
+      });
+    if (!fbLines.length) fbLines.push({ text: '', dir: 'ltr', gapBefore: 0 });
+    ensure(20 + Math.min(fbLines.length, 2) * fbLineH);
+    let barTop = y + 10;
     const { day } = klParts(f.date);
-    text(`${day}, ${dateLabel(f.date)}`, M + 12, y, 8.5, bold, C.slate);
+    text(`${day}, ${dateLabel(f.date)}`, M + 12, y, 8.5, 'bold', C.slate, { dir: 'ltr' });
     y -= 15;
-    lines.forEach((l) => {
-      text(l, M + 12, y, 10, font);
-      y -= 14;
-    });
-    page.drawRectangle({ x: M, y: y + 8, width: 2.5, height: top - (y + 8), color: C.gold });
+    for (let li = 0; li < fbLines.length; li++) {
+      const item = fbLines[li];
+      const step = item.gapBefore + fbLineH;
+      if (y - step < SAFE_BOTTOM) {
+        const barBottom = y + 8;
+        if (barTop > barBottom) {
+          page.drawRectangle({
+            x: M,
+            y: barBottom,
+            width: 2.5,
+            height: barTop - barBottom,
+            color: C.gold,
+          });
+        }
+        page = doc.addPage([W, H]);
+        continuationHeader();
+        barTop = y + 10;
+      } else if (item.gapBefore) {
+        y -= item.gapBefore;
+      }
+      text(item.text, M + 12, y, 10, 'regular', C.navy, {
+        align: 'auto',
+        maxWidth: fbW,
+        dir: item.dir,
+      });
+      y -= fbLineH;
+    }
+    const barBottom = y + 8;
+    if (barTop > barBottom) {
+      page.drawRectangle({
+        x: M,
+        y: barBottom,
+        width: 2.5,
+        height: barTop - barBottom,
+        color: C.gold,
+      });
+    }
     y -= 10;
   });
+
   // --- Perkembangan individu (jika ada)
   if (snapshot.progress.length) {
     y -= 4;
-    section('Perkembangan individu');
+    section('Perkembangan individu', 24);
+    const progDateW = 72;
+    const masteryX = M + progDateW + 6;
+    const masteryW = 176;
+    const notesX = masteryX + masteryW + 8;
+    const notesW = M + CW - notesX;
     snapshot.progress.forEach((p) => {
-      ensure(18);
-      text(dateLabel(p.date), M, y, 9.5, bold, C.slate);
-      text(`Tahap ${p.mastery}/5 · ${masteryWords[p.mastery - 1] || ''}`, M + 90, y, 9.5, bold);
-      if (p.notes) text(wrap(p.notes, 9.5, font, CW - 260)[0], M + 260, y, 9.5, font, C.slate);
-      y -= 18;
+      const masteryStr = `Tahap ${p.mastery}/5 · ${masteryWords[p.mastery - 1] || ''}`;
+      const masteryLines = t.wrap(masteryStr, 9.5, 'bold', masteryW, 'ltr');
+      const noteText = p.notes?.trim() || '';
+      const noteDir = detectBaseDir(noteText);
+      const noteLines = noteText ? t.wrap(noteText, 9.5, 'regular', notesW, noteDir) : [];
+      const rowH = Math.max(20, Math.max(masteryLines.length, noteLines.length, 1) * 14 + 6);
+      ensure(rowH);
+      text(dateLabel(p.date), M, y, 9.5, 'bold', C.slate, { dir: 'ltr' });
+      masteryLines.forEach((ml, mi) =>
+        text(ml, masteryX, y - mi * 14, 9.5, 'bold', C.navy, { dir: 'ltr' }),
+      );
+      noteLines.forEach((nl, ni) =>
+        text(nl, notesX, y - ni * 14, 9.5, 'regular', C.slate, {
+          align: 'auto',
+          maxWidth: notesW,
+          dir: noteDir,
+        }),
+      );
+      page.drawLine({
+        start: { x: M, y: y - rowH + 12 },
+        end: { x: M + CW, y: y - rowH + 12 },
+        thickness: 0.4,
+        color: C.line,
+      });
+      y -= rowH;
     });
   }
+
   // --- Pengaki, penanda draf dan nombor halaman pada setiap halaman
   const pages = doc.getPages();
+  const boldLatin = t.fontOf('bold');
   pages.forEach((pg, i) => {
     if (!approved)
       pg.drawText('DRAF', {
         x: 150,
         y: 330,
         size: 120,
-        font: bold,
+        font: boldLatin,
         color: C.gold,
         opacity: 0.08,
         rotate: degrees(35),
@@ -526,21 +703,18 @@ export async function reportPdf(
       color: C.line,
     });
     if (logos.ito) pg.drawImage(logos.ito, { x: M, y: 22, width: 30, height: 25 });
-    pg.drawText('Akademi Al-Quran Ar-Riyadh · Dokumen sulit untuk ibu bapa / penjaga', {
-      x: logos.ito ? M + 38 : M,
-      y: 32,
-      size: 8,
-      font,
-      color: C.slate,
-    });
+    t.draw(
+      pg,
+      'Akademi Al-Quran Ar-Riyadh · Dokumen sulit untuk ibu bapa / penjaga',
+      logos.ito ? M + 38 : M,
+      32,
+      8,
+      'regular',
+      C.slate,
+      { dir: 'ltr' },
+    );
     const label = `Halaman ${i + 1} / ${pages.length}`;
-    pg.drawText(label, {
-      x: W - M - font.widthOfTextAtSize(label, 8),
-      y: 32,
-      size: 8,
-      font,
-      color: C.slate,
-    });
+    t.drawRight(pg, label, W - M, 32, 8, 'regular', C.slate, 'ltr');
   });
   doc.setTitle(`Laporan ${snapshot.student_name} ${month}`);
   doc.setAuthor(ORGANIZATION);
@@ -573,6 +747,8 @@ export type FinancialExtra = {
   brand?: BrandBytes;
   fontBytes?: Uint8Array;
   boldBytes?: Uint8Array;
+  arabicBytes?: Uint8Array;
+  arabicBoldBytes?: Uint8Array;
 };
 const financialStatus: Record<string, string> = {
   issued: 'BELUM BAYAR',
@@ -582,7 +758,7 @@ const financialStatus: Record<string, string> = {
   draft: 'DRAF',
   void: 'BATAL',
 };
-// Invois dan resit bergaya jenama AQR: jalur tajuk berlogo, maklumat, jadual butiran dan jumlah.
+// Invois dan resit bergaya jenama AQR: jalur tajuk berlogo, maklumat, jadual butiran pelbagai halaman dan jumlah.
 export async function financialPdf(
   record: Row,
   type: 'invoice' | 'receipt',
@@ -590,24 +766,35 @@ export async function financialPdf(
   extra: FinancialExtra = {},
 ) {
   const { PDFDocument, rgb } = await import('pdf-lib');
-  const fontkit = (await import('@pdf-lib/fontkit')).default;
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
-  const [regular, boldBytesLoaded, brandLoaded] = await Promise.all([
-    extra.fontBytes ? Promise.resolve(extra.fontBytes) : loadReportFont('report-latin.woff'),
-    extra.boldBytes
-      ? Promise.resolve(extra.boldBytes)
-      : extra.fontBytes
-        ? Promise.resolve(extra.fontBytes)
-        : loadReportFont('report-latin-bold.woff'),
+  const isInvoice = type === 'invoice';
+  const docTitle = isInvoice ? 'Invois' : 'Resit Bayaran';
+  const items = extra.items || [];
+  const rawMethod = extra.payment?.method || '';
+  const methodLabel = paymentMethodLabels[rawMethod] || rawMethod || '—';
+  const allTexts: (string | null | undefined)[] = [
+    String(record.number || ''),
+    extra.guardian,
+    methodLabel,
+    extra.payment?.reference,
+    extra.org?.phone,
+    extra.org?.address,
+    ...items.map((it) => it.description),
+  ];
+  const bundle: PdfFontBundle = {
+    fontBytes: extra.fontBytes,
+    boldBytes: extra.boldBytes,
+    arabicBytes: extra.arabicBytes,
+    arabicBoldBytes: extra.arabicBoldBytes,
+  };
+  const [t, brandLoaded] = await Promise.all([
+    createPdfTextEngine(doc, allTexts, bundle),
     extra.brand
       ? Promise.resolve(extra.brand)
       : extra.fontBytes
         ? Promise.resolve({})
         : loadBrandBytes(),
   ]);
-  const font = await doc.embedFont(regular, { subset: true });
-  const bold = await doc.embedFont(boldBytesLoaded, { subset: true });
   const logos = await embedBrand(doc, brandLoaded);
   const C = {
     green: rgb(0.071, 0.263, 0.239),
@@ -623,19 +810,62 @@ export async function financialPdf(
   const W = 595.28,
     H = 841.89,
     M = 44,
-    CW = W - 2 * M;
-  const page = doc.addPage([W, H]);
-  type Font = typeof font;
-  const text = (t: string, x: number, y: number, size: number, f: Font = font, color = C.green) =>
-    page.drawText(t, { x, y, size, font: f, color });
-  const right = (t: string, xr: number, y: number, size: number, f: Font = font, color = C.green) =>
-    text(t, xr - f.widthOfTextAtSize(t, size), y, size, f, color);
-  const fit = (t: string, size: number, f: Font, width: number) => {
-    let v = t;
-    while (v && f.widthOfTextAtSize(v, size) > width) v = v.slice(0, -1);
-    return v === t ? t : `${v.slice(0, -1)}…`;
+    CW = W - 2 * M,
+    SAFE_BOTTOM = 78;
+  let page = doc.addPage([W, H]);
+  let y = H;
+  const text = (
+    str: string,
+    x: number,
+    yy: number,
+    size: number,
+    weight: 'regular' | 'bold' = 'regular',
+    color = C.green,
+    opts?: {
+      align?: 'left' | 'right' | 'center' | 'auto';
+      maxWidth?: number;
+      dir?: TextDir | 'auto';
+    },
+  ) => t.draw(page, str, x, yy, size, weight, color, opts);
+  const right = (
+    str: string,
+    xr: number,
+    yy: number,
+    size: number,
+    weight: 'regular' | 'bold' = 'regular',
+    color = C.green,
+    dir: TextDir | 'auto' = 'auto',
+  ) => t.drawRight(page, str, xr, yy, size, weight, color, dir);
+
+  const recNumber = String(record.number || '—');
+  const continuationHeader = () => {
+    page.drawRectangle({ x: 0, y: H - 34, width: W, height: 34, color: C.green });
+    const leftW = text(`AQR · ${docTitle}`, M, H - 22, 9, 'bold', C.white, { dir: 'ltr' });
+    const numSuffix = `No. ${recNumber}`;
+    const numW = t.measure(numSuffix, 9, 'regular', 'ltr');
+    if (extra.guardian) {
+      const sep = ' · ';
+      const sepW = t.measure(sep, 9, 'regular', 'ltr');
+      const avail = Math.max(40, CW - leftW - 18 - numW - sepW);
+      const gDir = detectBaseDir(extra.guardian);
+      const fittedG = t.fit(extra.guardian, 9, 'regular', avail, gDir);
+      right(numSuffix, W - M, H - 22, 9, 'regular', C.white, 'ltr');
+      right(sep, W - M - numW, H - 22, 9, 'regular', C.white, 'ltr');
+      right(fittedG, W - M - numW - sepW, H - 22, 9, 'regular', C.white, gDir);
+    } else {
+      right(numSuffix, W - M, H - 22, 9, 'regular', C.white, 'ltr');
+    }
+    y = H - 60;
   };
-  const isInvoice = type === 'invoice';
+  const ensure = (space: number) => {
+    if (y - space < SAFE_BOTTOM) {
+      page = doc.addPage([W, H]);
+      continuationHeader();
+      return true;
+    }
+    return false;
+  };
+
   const details = (record.details || {}) as Record<string, unknown>;
   const amount = isInvoice ? Number(record.total_sen) : Number(details.amount_sen || 0);
   // --- Jalur tajuk berlogo
@@ -643,147 +873,265 @@ export async function financialPdf(
   page.drawRectangle({ x: 0, y: H - 116, width: W, height: 4, color: C.gold });
   const tx = logos.aqr ? M + 78 : M;
   if (logos.aqr) page.drawImage(logos.aqr, { x: M, y: H - 104, width: 62, height: 73 });
-  text('AKADEMI AL-QURAN AR-RIYADH', tx, H - 40, 9, bold, C.gold);
-  text(isInvoice ? 'Invois' : 'Resit Bayaran', tx, H - 68, 22, bold, C.white);
-  text(`No. ${String(record.number || '—')}`, tx, H - 88, 10, font, C.muted);
   const badge = demo
     ? 'DEMO'
     : isInvoice
       ? financialStatus[String(record.status)] || ''
       : 'DITERIMA';
+  const badgeW = badge ? t.measure(badge, 9, 'bold', 'ltr') + 22 : 0;
+  const maxHeaderW = W - M - badgeW - (badge ? 16 : 0) - tx;
+  text('AKADEMI AL-QURAN AR-RIYADH', tx, H - 40, 9, 'bold', C.gold, { dir: 'ltr' });
+  text(docTitle, tx, H - 68, t.fitSize(docTitle, 22, 16, 'bold', maxHeaderW), 'bold', C.white, {
+    dir: 'ltr',
+  });
+  text(
+    t.fit(`No. ${recNumber}`, 10, 'regular', maxHeaderW, 'ltr'),
+    tx,
+    H - 88,
+    10,
+    'regular',
+    C.muted,
+    {
+      dir: 'ltr',
+    },
+  );
   if (badge) {
-    const bw = bold.widthOfTextAtSize(badge, 9) + 22;
     page.drawRectangle({
-      x: W - M - bw,
+      x: W - M - badgeW,
       y: H - 80,
-      width: bw,
+      width: badgeW,
       height: 22,
       color: badge === 'DIBAYAR' || badge === 'DITERIMA' ? C.teal : C.gold,
     });
-    text(badge, W - M - bw + 11, H - 73, 9, bold, C.white);
+    text(badge, W - M - badgeW + 11, H - 73, 9, 'bold', C.white, { dir: 'ltr' });
   }
-  // --- Maklumat
-  let y = H - 140;
+
+  // --- Maklumat (nama penjaga panjang dibalut dengan tinggi kad dinamik)
+  y = H - 140;
+  const infoFields: { label: string; value: string; x: number; width: number }[] = isInvoice
+    ? [
+        { label: 'Kepada', value: extra.guardian || '—', x: M + 18, width: 320 },
+        // Tiada tarikh akhir pada invois ibu bapa (keputusan pengguna 2 Nov 2026).
+        {
+          label: 'Bulan',
+          value: record.period ? monthLabel(String(record.period)) : '—',
+          x: M + 354,
+          width: CW - 368,
+        },
+      ]
+    : [
+        { label: 'Diterima daripada', value: extra.guardian || '—', x: M + 18, width: 228 },
+        {
+          label: 'Tarikh bayaran',
+          value: extra.payment?.paid_on ? dateLabel(`${extra.payment.paid_on}T04:00:00Z`) : '—',
+          x: M + 260,
+          width: 104,
+        },
+        { label: 'Kaedah', value: methodLabel, x: M + 378, width: CW - 392 },
+      ];
+  const fieldLineH = 15;
+  const wrappedFields = infoFields.map((f) => {
+    const dir = detectBaseDir(f.value);
+    const lines = t.wrap(f.value, 11, 'bold', f.width, dir);
+    return { ...f, dir, lines };
+  });
+  const maxFieldLines = Math.max(1, ...wrappedFields.map((f) => f.lines.length));
+  const cardH = Math.max(64, maxFieldLines * fieldLineH + 34);
   page.drawRectangle({
     x: M,
-    y: y - 64,
+    y: y - cardH,
     width: CW,
-    height: 64,
+    height: cardH,
     color: C.ivory,
     borderColor: C.line,
     borderWidth: 0.8,
   });
-  page.drawRectangle({ x: M, y: y - 64, width: 4, height: 64, color: C.gold });
-  const field = (label: string, value: string, x: number, width: number) => {
-    text(label.toUpperCase(), x, y - 20, 7.5, bold, C.slate);
-    text(fit(value || '—', 11, bold, width), x, y - 38, 11, bold);
-  };
-  if (isInvoice) {
-    field('Kepada', extra.guardian || '—', M + 18, 200);
-    // Tiada tarikh akhir pada invois ibu bapa (keputusan pengguna 2 Nov 2026).
-    field('Bulan', record.period ? monthLabel(String(record.period)) : '—', M + 236, 120);
-  } else {
-    field('Diterima daripada', extra.guardian || '—', M + 18, 200);
-    field(
-      'Tarikh bayaran',
-      extra.payment?.paid_on ? dateLabel(`${extra.payment.paid_on}T04:00:00Z`) : '—',
-      M + 236,
-      120,
+  page.drawRectangle({ x: M, y: y - cardH, width: 4, height: cardH, color: C.gold });
+  wrappedFields.forEach((f) => {
+    text(f.label.toUpperCase(), f.x, y - 20, 7.5, 'bold', C.slate, { dir: 'ltr' });
+    f.lines.forEach((l, li) =>
+      text(l, f.x, y - 38 - li * fieldLineH, 11, 'bold', C.green, {
+        align: 'left',
+        maxWidth: f.width,
+        dir: f.dir,
+      }),
     );
-    field('Kaedah', extra.payment?.method || '—', M + 380, 120);
-  }
-  y -= 92;
-  // --- Jadual butiran (invois)
-  const items = extra.items || [];
-  if (isInvoice && items.length) {
+  });
+  y -= cardH + 26;
+
+  // --- Jadual butiran (invois) — menyokong pelbagai baris & pelbagai halaman
+  if (isInvoice) {
     const cols: [string, number, 'l' | 'r'][] = [
-      ['BUTIRAN', CW - 70 - 100 - 100, 'l'],
-      ['SESI', 70, 'r'],
-      ['HARGA', 100, 'r'],
-      ['JUMLAH', 100, 'r'],
+      ['BUTIRAN', CW - 56 - 86 - 92, 'l'],
+      ['SESI', 56, 'r'],
+      ['HARGA', 86, 'r'],
+      ['JUMLAH', 92, 'r'],
     ];
-    page.drawRectangle({ x: M, y: y - 9, width: CW, height: 26, color: C.green });
-    let x = M;
-    cols.forEach(([h, w, align]) => {
-      if (align === 'l') text(h, x + 12, y, 8, bold, C.white);
-      else right(h, x + w - 12, y, 8, bold, C.white);
-      x += w;
-    });
-    y -= 26;
-    items.forEach((it, i) => {
-      if (y < 200) return;
-      if (i % 2) page.drawRectangle({ x: M, y: y - 8, width: CW, height: 24, color: C.zebra });
-      const vals = [
-        it.description,
-        String(it.quantity),
-        formatMoney(it.unit_price_sen),
-        formatMoney(it.total_sen),
-      ];
-      let cx = M;
-      vals.forEach((v, k) => {
-        const [, w, align] = cols[k];
-        if (align === 'l') text(fit(v, 9.5, font, w - 24), cx + 12, y, 9.5, font);
-        else right(v, cx + w - 12, y, 9.5, k === 3 ? bold : font);
-        cx += w;
+    const padX = 10;
+    const itemSize = 9.5;
+    const itemLineH = 13.5;
+    const tableHeaderH = 26;
+    const drawTableHeader = () => {
+      page.drawRectangle({
+        x: M,
+        y: y - tableHeaderH + 17,
+        width: CW,
+        height: tableHeaderH,
+        color: C.green,
       });
-      page.drawLine({
-        start: { x: M, y: y - 8 },
-        end: { x: M + CW, y: y - 8 },
-        thickness: 0.5,
-        color: C.line,
+      let x = M;
+      cols.forEach(([h, w, align]) => {
+        if (align === 'l') text(h, x + padX, y, 8, 'bold', C.white, { dir: 'ltr' });
+        else right(h, x + w - padX, y, 8, 'bold', C.white, 'ltr');
+        x += w;
       });
+      y -= tableHeaderH + 2;
+    };
+    if (!items.length) {
+      text('Tiada butiran invois direkodkan.', M, y, 10, 'regular', C.slate, { dir: 'ltr' });
       y -= 24;
+    } else {
+      const prepared = items.map((it) => {
+        const descDir: TextDir = /[A-Za-z]/.test(it.description)
+          ? 'ltr'
+          : detectBaseDir(it.description);
+        const descLines = t.wrap(
+          it.description,
+          itemSize,
+          'regular',
+          cols[0][1] - padX * 2,
+          descDir,
+        );
+        const rowH = Math.max(24, descLines.length * itemLineH + 10);
+        return { it, descDir, descLines, rowH };
+      });
+      ensure(tableHeaderH + prepared[0].rowH);
+      drawTableHeader();
+      prepared.forEach((row, i) => {
+        if (ensure(row.rowH)) drawTableHeader();
+        const rowTop = y + 11;
+        const rowBottom = rowTop - row.rowH;
+        if (i % 2) {
+          page.drawRectangle({ x: M, y: rowBottom, width: CW, height: row.rowH, color: C.zebra });
+        }
+        let cx = M;
+        row.descLines.forEach((l, li) => {
+          text(l, cx + padX, y - li * itemLineH, itemSize, 'regular', C.green, {
+            align: 'left',
+            maxWidth: cols[0][1] - padX * 2,
+            dir: row.descDir,
+          });
+        });
+        cx += cols[0][1];
+        right(
+          String(row.it.quantity),
+          cx + cols[1][1] - padX,
+          y,
+          itemSize,
+          'regular',
+          C.green,
+          'ltr',
+        );
+        cx += cols[1][1];
+        right(
+          formatMoney(row.it.unit_price_sen),
+          cx + cols[2][1] - padX,
+          y,
+          itemSize,
+          'regular',
+          C.green,
+          'ltr',
+        );
+        cx += cols[2][1];
+        right(
+          formatMoney(row.it.total_sen),
+          cx + cols[3][1] - padX,
+          y,
+          itemSize,
+          'bold',
+          C.green,
+          'ltr',
+        );
+        page.drawLine({
+          start: { x: M, y: rowBottom },
+          end: { x: M + CW, y: rowBottom },
+          thickness: 0.5,
+          color: C.line,
+        });
+        y -= row.rowH;
+      });
+      y -= 16;
+    }
+  } else {
+    const refStr = extra.payment?.reference || '—';
+    const refLabel = 'Rujukan bayaran: ';
+    const refLines = t.wrap(`${refLabel}${refStr}`, 10, 'regular', CW, 'ltr');
+    ensure(refLines.length * 15 + 16);
+    refLines.forEach((l) => {
+      text(l, M, y, 10, 'regular', C.slate, { dir: 'ltr' });
+      y -= 15;
     });
     y -= 16;
-  } else if (!isInvoice) {
-    text(`Rujukan bayaran: ${extra.payment?.reference || '—'}`, M, y, 10, font, C.slate);
-    y -= 30;
   }
-  // --- Kotak jumlah
-  const bw = 230;
+
+  // --- Kotak jumlah (kekal utuh tanpa bertindih pengaki atau label)
+  const bw = 250;
   const paid = Number(extra.paid_sen || 0);
-  const rows: [string, string][] = isInvoice
+  const summaryRows: [string, string][] = isInvoice
     ? [
         ['Jumlah invois', formatMoney(amount)],
         ['Telah dibayar', formatMoney(paid)],
       ]
     : [];
-  rows.forEach(([k, v]) => {
-    text(k, W - M - bw, y, 10, font, C.slate);
-    right(v, W - M, y, 10, bold);
+  const totalBlockH = summaryRows.length * 18 + 56;
+  ensure(totalBlockH);
+  summaryRows.forEach(([k, v]) => {
+    text(k, W - M - bw, y, 10, 'regular', C.slate, { dir: 'ltr' });
+    right(v, W - M, y, 10, 'bold', C.green, 'ltr');
     y -= 18;
   });
-  y -= 14;
-  page.drawRectangle({ x: W - M - bw, y: y - 22, width: bw, height: 40, color: C.green });
-  text(
-    isInvoice ? 'BAKI PERLU DIBAYAR' : 'JUMLAH DITERIMA',
-    W - M - bw + 14,
-    y - 5,
-    8.5,
-    bold,
-    C.gold,
-  );
-  right(
-    formatMoney(isInvoice ? Math.max(0, amount - paid) : amount),
-    W - M - 14,
-    y - 7,
-    15,
-    bold,
-    C.white,
-  );
-  // --- Pengaki
-  page.drawLine({
-    start: { x: M, y: 64 },
-    end: { x: W - M, y: 64 },
-    thickness: 0.6,
-    color: C.line,
-  });
+  y -= 12;
+  const boxH = 42;
+  page.drawRectangle({ x: W - M - bw, y: y - boxH + 18, width: bw, height: boxH, color: C.green });
+  const totalLabel = isInvoice ? 'BAKI PERLU DIBAYAR' : 'JUMLAH DITERIMA';
+  const totalLabelW = text(totalLabel, W - M - bw + 14, y - 5, 8.5, 'bold', C.gold, { dir: 'ltr' });
+  const totalVal = formatMoney(isInvoice ? Math.max(0, amount - paid) : amount);
+  const availAmtW = Math.max(60, bw - 28 - totalLabelW - 10);
+  const amtSize = t.fitSize(totalVal, 15, 10.5, 'bold', availAmtW);
+  right(totalVal, W - M - 14, y - 7, amtSize, 'bold', C.white, 'ltr');
+
+  // --- Pengaki pada setiap halaman
+  const pages = doc.getPages();
+  const contact =
+    [extra.org?.phone, extra.org?.address].filter(Boolean).join(' · ') || 'Islamic Tutor Online';
+  const rightMeta = 'Dijana oleh portal AQR · MYR';
+  const rightMetaW = t.measure(rightMeta, 8, 'regular', 'ltr');
   const fx = logos.ito ? M + 46 : M;
-  if (logos.ito) page.drawImage(logos.ito, { x: M, y: 26, width: 38, height: 32 });
-  text(ORGANIZATION, fx, 48, 8.5, bold);
-  const contact = [extra.org?.phone, extra.org?.address].filter(Boolean).join(' · ');
-  text(fit(contact || 'Islamic Tutor Online', 8, font, CW * 0.6), fx, 35, 8, font, C.slate);
-  right('Dijana oleh portal AQR · MYR', W - M, 48, 8, font, C.slate);
+  const contactMaxW = Math.max(120, W - M - rightMetaW - 16 - fx);
+  pages.forEach((pg, i) => {
+    pg.drawLine({
+      start: { x: M, y: 64 },
+      end: { x: W - M, y: 64 },
+      thickness: 0.6,
+      color: C.line,
+    });
+    if (logos.ito) pg.drawImage(logos.ito, { x: M, y: 26, width: 38, height: 32 });
+    t.draw(pg, ORGANIZATION, fx, 48, 8.5, 'bold', C.green, { dir: 'ltr' });
+    t.draw(pg, t.fit(contact, 8, 'regular', contactMaxW), fx, 35, 8, 'regular', C.slate);
+    t.drawRight(pg, rightMeta, W - M, 48, 8, 'regular', C.slate, 'ltr');
+    if (pages.length > 1) {
+      t.drawRight(
+        pg,
+        `Halaman ${i + 1} / ${pages.length}`,
+        W - M,
+        35,
+        8,
+        'regular',
+        C.slate,
+        'ltr',
+      );
+    }
+  });
   doc.setTitle(`${isInvoice ? 'Invois' : 'Resit'} ${String(record.number || '')}`);
   doc.setAuthor(ORGANIZATION);
   return new Uint8Array(await doc.save());
