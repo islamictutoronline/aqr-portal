@@ -2,7 +2,7 @@
 
 Kemas kini: 9 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Sijil Khatam al-Quran (admin) — 9 Disember 2026 (BELUM dideploy, belum dicommit; tiada migrasi)
+## Sijil Khatam al-Quran (admin) — 9 Disember 2026 (dideploy: commit 6fe9c59, AQR checks 48223035559 + Pages run 48223046754 success, aset index-CR6EgK8Y.js; tiada migrasi)
 
 - **Lokasi:** Laporan → sub-tab **Sijil khatam** (owner/admin sahaja; tutor & penjaga tidak nampak). Komponen `src/components/certificate.tsx`, penjana PDF `src/lib/certificate.ts`.
 - **Aliran:** pilih murid (nama + guru diisi daripada enrolmen → `class_tutors` → `staff_profiles`) atau taip manual; No. K/P, No. sijil, tarikh Hijrah (Umm al-Qura, boleh diubah) pilihan; pratonton iframe (atau pautan "Buka pratonton" jika `navigator.pdfViewerEnabled === false`, cth. Chrome Android); muat turun PDF A4 melintang. Sijil **tidak disimpan** dalam pangkalan data.
