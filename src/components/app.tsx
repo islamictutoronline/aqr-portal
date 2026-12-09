@@ -124,6 +124,7 @@ import { AdditionalTools } from './tools';
 import { ContactAdmin } from './contact-admin';
 import { GoogleStatus } from './google-status';
 import { PublishedMilestones } from './milestone';
+import { KhatamCertificatePanel } from './certificate';
 type Field = {
   name: string;
   label: string;
@@ -680,7 +681,9 @@ export function App({
   const [month, setMonthState] = useState(currentKlMonth);
   const setMonth = (value: string) =>
     setMonthState(/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : currentKlMonth());
-  const [reportTab, setReportTab] = useState<'delivery' | 'review' | 'class' | 'export'>(
+  const [reportTab, setReportTab] = useState<
+    'delivery' | 'review' | 'class' | 'export' | 'certificate'
+  >(
     ['owner', 'admin'].includes(initialRole)
       ? 'delivery'
       : initialRole === 'tutor'
@@ -6499,6 +6502,7 @@ export function App({
                     [
                       ['delivery', 'Hantar kepada ibu bapa'],
                       ['review', 'Semak & lulus laporan'],
+                      ['certificate', 'Sijil khatam'],
                       ['export', 'Excel & CSV'],
                     ] as const
                   ).map(([id, label]) => (
@@ -6555,6 +6559,9 @@ export function App({
                   onData={setData}
                   focusTutor={focusReportTutor}
                 />
+              )}
+              {academic && reportTab === 'certificate' && (
+                <KhatamCertificatePanel data={visible} demo={demo} />
               )}
               {role === 'tutor' && reportTab === 'class' && (
                 <TutorClassReports

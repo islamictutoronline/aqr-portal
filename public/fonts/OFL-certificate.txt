@@ -1,0 +1,5 @@
+Fon sijil (public/fonts/cert-*) - semuanya di bawah SIL Open Font License 1.1 (lihat OFL.txt untuk teks lesen penuh).
+
+cert-cinzel-*.ttf      Cinzel - Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
+cert-cormorant-*.woff  Cormorant Garamond - Copyright 2015 The Cormorant Project Authors (https://github.com/CatharsisFonts/Cormorant)
+cert-amiri-*.ttf       Amiri - Copyright 2010-2022 The Amiri Project Authors (https://github.com/aliftype/amiri)

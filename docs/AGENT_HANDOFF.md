@@ -1,6 +1,16 @@
 # Konteks serahan agen — AQR
 
-Kemas kini: 2 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+Kemas kini: 9 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+
+## Sijil Khatam al-Quran (admin) — 9 Disember 2026 (BELUM dideploy, belum dicommit; tiada migrasi)
+
+- **Lokasi:** Laporan → sub-tab **Sijil khatam** (owner/admin sahaja; tutor & penjaga tidak nampak). Komponen `src/components/certificate.tsx`, penjana PDF `src/lib/certificate.ts`.
+- **Aliran:** pilih murid (nama + guru diisi daripada enrolmen → `class_tutors` → `staff_profiles`) atau taip manual; No. K/P, No. sijil, tarikh Hijrah (Umm al-Qura, boleh diubah) pilihan; pratonton iframe (atau pautan "Buka pratonton" jika `navigator.pdfViewerEnabled === false`, cth. Chrome Android); muat turun PDF A4 melintang. Sijil **tidak disimpan** dalam pangkalan data.
+- **Penandatangan:** hanya Pengurus/CEO (lalai: Muhammad Farhan bin Wan Abdul Razak, Pengurus, Akademi Quran Ar-Riyadh (003265097-K) — atas arahan pengguna). Guru tidak menandatangani (nama guru hanya dalam ayat sijil). Imej tandatangan dimuat naik sekali dan disimpan dalam `localStorage` (`aqr.certificate.signatory.v1`) — **sengaja tidak dibundel dalam `public/`** supaya tandatangan tidak terdedah di laman awam. Fail lutsinar disediakan untuk pengguna di `~/Downloads/SIGNATURE AQR CEO (lutsinar).png` (di luar repo).
+- **Reka bentuk:** palet matcha + pink sakura, cahaya lembut (elips lutsinar bertindan), teks "3D blend" berlapis (`blend3d`), reben Bezier diadun (`ribbon`), panji berbayang/bevel, meterai timbul, motif bintang khatam, hadis Sahih al-Bukhari no. 5027 (lafaz disahkan melalui Jami' al-Sunnah).
+- **Fon baharu (OFL, `public/fonts/OFL-certificate.txt`):** Cinzel (ttf), Cormorant Garamond (woff Fontsource — fail TTF Google Fonts rosak dalam fontkit, jangan guna), Amiri (ttf).
+- **Bukti setempat:** `typecheck`, `lint`, `npm test` 188/188 (termasuk `tests/unit/certificate.test.ts`), `test:pages` 122/122 (ujian baharu sijil desktop + mudah alih). `format:check` hanya gagal pada `guardian-delivery.tsx` yang sedia ada sebelum kerja ini.
+- **Belum dibuat:** simpan rekod sijil dikeluarkan (jadual + nombor siri automatik), paparan sijil dalam Portal ibu bapa.
 
 ## Carian & paparan Tutor+Murid di Kewangan, penyelarasan laporan adik-beradik merentas tutor & notifikasi ke Laporan tutor spesifik — 2 Disember 2026 (tiada migrasi baharu)
 

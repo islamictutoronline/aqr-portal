@@ -156,6 +156,33 @@ test('admin approves a report, downloads actual PDF and ZIP, then parent sees on
   await page.locator('.child-selector button').nth(1).click();
   await expect(page.getByRole('button', { name: 'Muat turun PDF', exact: true })).toHaveCount(0);
 });
+test('admin generates a khatam certificate PDF from a picked student', async ({ page }) => {
+  await page.goto('/?demo=1#/reports');
+  await page.getByRole('tab', { name: 'Sijil khatam' }).click();
+  const panel = page.locator('.certificate-panel');
+  await panel.getByLabel('Pilih murid (pilihan)').selectOption({ label: 'Murid Contoh 01' });
+  await expect(panel.getByLabel('Nama penuh murid *')).toHaveValue('Murid Contoh 01');
+  await expect(panel.getByLabel('Guru pembimbing *')).not.toHaveValue('');
+  await expect(panel.getByRole('textbox', { name: 'Tarikh Hijrah' })).toHaveValue(/\d+ \S+ \d{4}H/);
+  // Iframe PDF jika pelayar ada pemapar PDF; jika tiada (headless/Android), pautan pratonton.
+  await expect(
+    panel.locator('.certificate-preview iframe, .certificate-preview a[href^="blob:"]'),
+  ).toBeVisible();
+  // Penandatangan lalai ialah Pengurus AQR; tiada medan tandatangan guru.
+  await expect(panel.getByRole('textbox', { name: 'Nama', exact: true })).toHaveValue(/Farhan/);
+  await expect(panel.getByText('Tandatangan guru')).toHaveCount(0);
+  const wait = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Muat turun PDF' }).click();
+  const pdf = await wait;
+  expect(pdf.suggestedFilename()).toBe('Sijil-Khatam-Murid-Contoh-01.pdf');
+  const bytes = await readFile((await pdf.path())!);
+  const doc = await PDFDocument.load(bytes);
+  expect(doc.getPageCount()).toBe(1);
+  expect(Math.round(doc.getPage(0).getWidth())).toBe(842);
+  // Tutor tidak nampak tab sijil.
+  await page.getByLabel('Pratonton peranan demo').selectOption('tutor');
+  await expect(page.getByRole('tab', { name: 'Sijil khatam' })).toHaveCount(0);
+});
 test('tutor can register a student in assigned class and retain tap-only assessment', async ({
   page,
 }) => {

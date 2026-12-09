@@ -4494,3 +4494,83 @@ textarea {
   font-size: 14px;
   line-height: 1.5;
 }
+
+/* Sijil khatam al-Quran */
+.certificate-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) 1fr;
+  gap: 24px;
+  align-items: start;
+  margin-top: 16px;
+}
+.certificate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.certificate-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.certificate-form label.check-line {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.certificate-row {
+  display: flex;
+  gap: 10px;
+}
+.certificate-row label {
+  flex: 1;
+  min-width: 0;
+}
+.certificate-row label.narrow {
+  flex: 0 0 110px;
+}
+.certificate-signatory {
+  border: 1px solid var(--border, #e2e2dc);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.certificate-signatory[open] > label {
+  margin-top: 8px;
+}
+.certificate-signatory summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+.certificate-preview {
+  position: sticky;
+  top: 16px;
+  aspect-ratio: 297 / 210;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f3a33;
+  box-shadow: 0 8px 28px rgb(15 58 51 / 18%);
+  display: grid;
+  place-items: center;
+}
+.certificate-preview iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fbf7ee;
+}
+.certificate-preview .footnote {
+  color: #e9cd8a;
+}
+@media (max-width: 900px) {
+  .certificate-layout {
+    grid-template-columns: 1fr;
+  }
+  .certificate-preview {
+    position: static;
+  }
+}
