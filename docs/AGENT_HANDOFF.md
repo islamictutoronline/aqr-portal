@@ -2,7 +2,7 @@
 
 Kemas kini: 1 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Laporan → Hantar kepada ibu bapa: tutor belum tekan Selesai ditanda merah — 1 Januari 2027 (BELUM dicommit/dideploy; tiada migrasi)
+## Laporan → Hantar kepada ibu bapa: tutor belum tekan Selesai ditanda merah — 1 Januari 2027 (dideploy: commit 6ff15ce, AQR checks 53088504540 + Pages run 53088516227 success, aset index-C74V_VSF.js; tiada migrasi)
 
 - `src/components/guardian-delivery.tsx`: setiap kumpulan tutor disemak dengan `monthClosure(data, tutorId, month)` (`tutor_month_closures`). Belum Selesai → nama merah, jalur merah kiri (`.delivery-group.not-closed`) + tag `Belum tekan Selesai`; sudah Selesai → tag hijau `Selesai ✓`. Kumpulan "Tanpa tutor" tidak ditanda. Tujuan: admin kutip yuran hanya selepas laporan lengkap dan tutor tekan Selesai.
 - `src/app/globals.css`: `.tag.danger`, gaya `.not-closed`.
