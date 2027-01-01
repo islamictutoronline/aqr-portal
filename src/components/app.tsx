@@ -1121,6 +1121,32 @@ export function App({
       (demo && role === 'owner' && p === 'parent'),
   );
   const section = page.split('/')[0];
+  // Muat semula senyap: tindakan tutor (Selesai, rekod sesi) tidak sampai ke skrin admin sehingga
+  // data dimuat semula. Ambil data terkini apabila tab kembali aktif atau admin membuka Utama/Elaun,
+  // paling kerap sekali seminit, dan tidak semasa menyimpan atau borang sedang dibuka.
+  const lastLoadAt = useRef(Date.now());
+  const quietRefresh = useRef<() => void>(() => {});
+  quietRefresh.current = () => {
+    if (demo || busy || dialog || Date.now() - lastLoadAt.current < 60_000) return;
+    lastLoadAt.current = Date.now();
+    void apiFetch('/api/data', { cache: 'no-store' })
+      .then(async (r) => (r.ok ? setData((await r.json()) as Dataset) : undefined))
+      .catch(() => undefined);
+  };
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') quietRefresh.current();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
+  useEffect(() => {
+    if (['dashboard', 'allowance'].includes(section)) quietRefresh.current();
+  }, [section]);
   // Kotak "Cari rekod" hanya dipaparkan pada senarai yang benar-benar ditapis olehnya (laporan,
   // invois dan penghantaran mempunyai carian sendiri).
   const searchable =
@@ -3091,6 +3117,14 @@ export function App({
             ['Elaun bulan ini', formatMoney(allowanceOf(activeTutor)), monthLabel(month)],
           ];
   function dashboard() {
+    // Selari dengan Elaun tutor → "Belum dibayar" bagi bulan dipilih: dibayar = bayaran bulan ini
+    // menampung elaun penuh; selebihnya dipecah kepada sudah/belum tekan Selesai.
+    const monthPay = { ready: 0, notClosed: 0 };
+    for (const tid of new Set(allowances.map((r) => r.tutorId))) {
+      if (tutorPaidSen(tid) > 0 && tutorPaidSen(tid) >= allowanceOf(tid)) continue;
+      if (monthClosure(visible, tid, month)) monthPay.ready++;
+      else monthPay.notClosed++;
+    }
     const pendingApps = all('tutor_applications').filter((a) => a.status === 'pending').length;
     const tutorClosed = role === 'tutor' ? monthClosure(visible, activeTutor, month) : undefined;
     const programStats = all('programs')
@@ -3217,11 +3251,16 @@ export function App({
                     <Clock />
                     <div>
                       <strong>
-                        {unpaidClosures > 0
-                          ? `${unpaidClosures} tutor sudah tekan Selesai & sedia dibayar`
+                        {monthPay.ready > 0
+                          ? `${monthPay.ready} tutor sudah tekan Selesai & sedia dibayar`
                           : `${formatMoney(allowances.reduce((n, r) => n + r.payable_sen, 0))} elaun bulan ini`}
                       </strong>
-                      <p>Semak dan rekod bayaran elaun tutor.</p>
+                      <p>
+                        {monthPay.notClosed > 0
+                          ? `${monthPay.notClosed} tutor belum tekan Selesai · `
+                          : ''}
+                        Semak dan rekod bayaran elaun tutor.
+                      </p>
                     </div>
                     <ChevronRight size={16} className="attention-go" />
                   </button>

@@ -981,6 +981,21 @@ test('tutor allowance: unpaid and paid tutors in two columns; paying moves the t
   await moved.getByRole('button', { name: /Butiran/ }).click();
   await expect(page.locator('.tab-total')).toContainText('RM');
 });
+test('dashboard allowance card tallies with Elaun tutor for the selected month', async ({
+  page,
+}) => {
+  await tutorClosesMonth(page);
+  const unpaid = page.getByRole('region', { name: 'Belum dibayar' });
+  await expect(unpaid.getByRole('button', { name: 'Elaun telah dibayar' })).toHaveCount(1);
+  const ready = await unpaid.getByRole('button', { name: 'Elaun telah dibayar' }).count();
+  const notClosed = await unpaid
+    .locator('.badge.danger', { hasText: 'Belum tekan Selesai' })
+    .count();
+  await page.goto('/?demo=1#/dashboard');
+  const card = page.locator('.attention-card .attention').first();
+  await expect(card).toContainText(`${ready} tutor sudah tekan Selesai & sedia dibayar`);
+  if (notClosed) await expect(card).toContainText(`${notClosed} tutor belum tekan Selesai`);
+});
 // Admin mendaftar murid bagi pihak tutor; jadual fleksibel tidak menjana sesi automatik.
 async function adminEnrol(page: Page, name: string, tutor: string, flexible = false) {
   await page.getByRole('button', { name: 'Daftar murid', exact: true }).click();
