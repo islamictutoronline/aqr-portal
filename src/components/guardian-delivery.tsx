@@ -21,6 +21,7 @@ import {
   invoiceDetails,
   whatsappUrl,
 } from '@/lib/delivery';
+import { monthClosure } from '@/lib/monthly-quota';
 import { StudentSnapshot } from '@/lib/student-reports';
 
 type Props = {
@@ -451,7 +452,9 @@ export function GuardianDelivery({
               aria-label={`Buka semula status dihantar untuk ${String(f.guardian.full_name)}`}
               onClick={() =>
                 void reopenSent(f)
-                  .then(() => setMessage(`Status dihantar dibuka semula: ${String(f.guardian.full_name)}.`))
+                  .then(() =>
+                    setMessage(`Status dihantar dibuka semula: ${String(f.guardian.full_name)}.`),
+                  )
                   .catch((e: Error) => setMessage(e.message))
               }
             >
@@ -524,6 +527,10 @@ export function GuardianDelivery({
           const allGroupFamilies = familiesOf(g.id);
           const pendingToGenerate = allGroupFamilies.filter((f) => !f.sent);
           const focused = focusTutor?.id === g.id;
+          // Tutor belum tekan Selesai bagi bulan ini: nama merah supaya admin tahu yuran belum
+          // boleh dikutip (yuran dikutip selepas laporan lengkap dan tutor menekan Selesai).
+          const closed = g.id === 'none' ? undefined : monthClosure(data, g.id, month);
+          const notClosed = g.id !== 'none' && !closed;
           return (
             <details
               ref={(el) => {
@@ -531,13 +538,23 @@ export function GuardianDelivery({
                 else groupRefs.current.delete(g.id);
               }}
               data-tutor-id={g.id}
-              className={`tutor-group delivery-group${focused ? ' is-focused' : ''}`}
+              className={`tutor-group delivery-group${focused ? ' is-focused' : ''}${notClosed ? ' not-closed' : ''}`}
               key={`${g.id}-${searching ? 'open' : focused ? `focus-${focusTutor?.seq}` : 'closed'}`}
               open={searching || focused}
             >
               <summary>
                 <span className="tutor-group-name">{g.name}</span>
                 <span className="tutor-group-meta">
+                  {notClosed && (
+                    <span className="tag danger" title="Tutor belum tekan Selesai bagi bulan ini">
+                      Belum tekan Selesai
+                    </span>
+                  )}
+                  {closed && (
+                    <span className="tag ok" title="Tutor sudah tekan Selesai bagi bulan ini">
+                      Selesai ✓
+                    </span>
+                  )}
                   <span className="tag">{g.families.length} keluarga</span>
                   {st('ready') > 0 && <span className="tag ok">{st('ready')} sedia</span>}
                   {st('missing') > 0 && (

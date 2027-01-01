@@ -1,6 +1,12 @@
 # Konteks serahan agen — AQR
 
-Kemas kini: 9 Disember 2026 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+Kemas kini: 1 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+
+## Laporan → Hantar kepada ibu bapa: tutor belum tekan Selesai ditanda merah — 1 Januari 2027 (BELUM dicommit/dideploy; tiada migrasi)
+
+- `src/components/guardian-delivery.tsx`: setiap kumpulan tutor disemak dengan `monthClosure(data, tutorId, month)` (`tutor_month_closures`). Belum Selesai → nama merah, jalur merah kiri (`.delivery-group.not-closed`) + tag `Belum tekan Selesai`; sudah Selesai → tag hijau `Selesai ✓`. Kumpulan "Tanpa tutor" tidak ditanda. Tujuan: admin kutip yuran hanya selepas laporan lengkap dan tutor tekan Selesai.
+- `src/app/globals.css`: `.tag.danger`, gaya `.not-closed`.
+- Bukti setempat: `format:check` kini bersih (baris lama `guardian-delivery.tsx` turut diformat), `npm test` 188/188, `test:pages` 124/124 (ujian baharu `delivery marks tutors who have not pressed Selesai in red`). Nota: cache pelayar Playwright pernah hilang — `npx playwright install chromium` jika semua ujian gagal 0 ms.
 
 ## Sijil Khatam al-Quran (admin) — 9 Disember 2026 (dideploy: commit 6fe9c59, AQR checks 48223035559 + Pages run 48223046754 success, aset index-CR6EgK8Y.js; tiada migrasi)
 

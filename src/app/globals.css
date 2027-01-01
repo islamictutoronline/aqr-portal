@@ -3612,6 +3612,17 @@ label {
   background: #e6eef8;
   color: #2f5a8a;
 }
+.tag.danger {
+  background: #fde8e6;
+  color: #b42318;
+}
+/* Tutor belum tekan Selesai: nama merah + jalur merah di tepi kad. */
+.delivery-group.not-closed {
+  border-left: 4px solid #d92d20;
+}
+.delivery-group.not-closed .tutor-group-name {
+  color: #b42318;
+}
 .delivery-group .tutor-group-meta {
   display: flex;
   gap: 6px;

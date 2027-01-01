@@ -156,6 +156,14 @@ test('admin approves a report, downloads actual PDF and ZIP, then parent sees on
   await page.locator('.child-selector button').nth(1).click();
   await expect(page.getByRole('button', { name: 'Muat turun PDF', exact: true })).toHaveCount(0);
 });
+test('delivery marks tutors who have not pressed Selesai in red', async ({ page }) => {
+  await page.goto('/?demo=1#/reports');
+  // Data demo belum ada rekod Selesai: setiap kumpulan tutor ditanda merah.
+  const group = page.locator('.delivery-group[data-tutor-id]:not([data-tutor-id="none"])').first();
+  await expect(group).toHaveClass(/not-closed/);
+  await expect(group.locator('summary .tag.danger')).toHaveText('Belum tekan Selesai');
+  await expect(group.locator('.tutor-group-name')).toHaveCSS('color', 'rgb(180, 35, 24)');
+});
 test('admin generates a khatam certificate PDF from a picked student', async ({ page }) => {
   await page.goto('/?demo=1#/reports');
   await page.getByRole('tab', { name: 'Sijil khatam' }).click();
