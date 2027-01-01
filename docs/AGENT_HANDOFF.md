@@ -2,6 +2,14 @@
 
 Kemas kini: 1 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Teli kad "Perlu tindakan" ↔ Elaun tutor + muat semula senyap — 1 Januari 2027 (commit ecda435, dideploy; tiada migrasi)
+
+- **Punca tidak teli:** kad Utama "N tutor sudah tekan Selesai & sedia dibayar" mengira `unpaidClosures` merentas **semua bulan** (label bulan dipilih), dan "dibayar" = ada rekod `paid` (bukan menampung elaun penuh seperti Elaun tutor). Data sebenar 1 Jan 2027 ~12:40 PTG: Dis 2026 — 33 tutor ada sesi selesai, 30 tekan Selesai, 3 belum (Fadhli Ananda, Taufiq Hidayat, Muhammad Hariz Hazmi), 0 bayaran Dis; + 1 rekod Selesai **Okt 2026** (Ahmad Muzzammil) tanpa bayaran Okt → kod lama memaparkan 31.
+- **Punca "lambat":** admin tidak menerima tindakan tutor (Selesai/rekod sesi) sehingga halaman dimuat semula; tiada muat semula automatik. Taufiq merekod 18 sesi Dis pada 12:02–12:40 PTG 1 Jan.
+- **Pembetulan (`src/components/app.tsx`):** `dashboard()` kira `monthPay` bagi bulan dipilih dengan takrif sama seperti lajur "Belum dibayar" Elaun tutor (pecah kepada sudah/belum Selesai; kad tunjuk "N tutor belum tekan Selesai"). `quietRefresh`: ambil `/api/data` semula apabila tab kembali aktif/fokus atau membuka Utama/Elaun, had sekali seminit, tidak dalam demo/semasa simpan/dialog. Senarai notifikasi kekal merentas bulan (sejarah).
+- Butang "Elaun telah dibayar" (tindakan merekod bayaran) **tidak** ditukar — reka bentuk 11 Okt; boleh dinamakan semula jika pengguna mahu.
+- Bukti setempat: `format:check`, `typecheck`, `lint`, `npm test` 188/188, `test:pages` 126/126 (ujian baharu `dashboard allowance card tallies with Elaun tutor for the selected month`).
+
 ## Laporan → Hantar kepada ibu bapa: tutor belum tekan Selesai ditanda merah — 1 Januari 2027 (dideploy: commit 6ff15ce, AQR checks 53088504540 + Pages run 53088516227 success, aset index-C74V_VSF.js; tiada migrasi)
 
 - `src/components/guardian-delivery.tsx`: setiap kumpulan tutor disemak dengan `monthClosure(data, tutorId, month)` (`tutor_month_closures`). Belum Selesai → nama merah, jalur merah kiri (`.delivery-group.not-closed`) + tag `Belum tekan Selesai`; sudah Selesai → tag hijau `Selesai ✓`. Kumpulan "Tanpa tutor" tidak ditanda. Tujuan: admin kutip yuran hanya selepas laporan lengkap dan tutor tekan Selesai.
