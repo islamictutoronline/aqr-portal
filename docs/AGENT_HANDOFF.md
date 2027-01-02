@@ -1,6 +1,14 @@
 # Konteks serahan agen — AQR
 
-Kemas kini: 1 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
+
+## Kredit wang bagi lebihan bayaran keluarga (Migrasi 60) — 2 Januari 2027 (BELUM dicommit/dideploy; Migrasi 60 BELUM dipasang di Supabase)
+
+- **Masalah (laporan admin, tangkapan skrin):** "Sudah bayar" keluarga baki RM60 dengan amaun RM64 ditolak: "Lebihan RM4.00 tidak cukup untuk satu sesi (harga sesi RM10.00)". Admin mahu bayaran tidak terikat kepada gandaan harga sesi; lebihan dibawa ke hadapan.
+- **Migrasi 60** (`supabase/migrations/202701020060_family_money_credit.sql`, boleh dijalankan semula, `setup-all.sql` = 60 migrasi): lajur `payments.carry_in_sen` / `carry_out_sen` (lalai 0, semak ≥0); `private.family_money_credit(org,guardian)` = jumlah `carry_out_sen - carry_in_sen` bayaran `verified`; `private.record_family_payment` ditulis semula — dana = amaun + semua kredit wang; baki invois dahulu, kemudian kredit sesi bergilir, baki kurang daripada satu sesi → `carry_out_sen` (tiada lagi ralat; tiada harga sesi → semua jadi kredit wang). `amount_sen` null = baki − kredit wang. Resit/audit mencatat `carry_in_sen`/`carry_out_sen`. `load_portal_data` ditampal di tempat (`pg_get_functiondef` + `replace`) supaya objek bayaran memulangkan dua lajur itu.
+- **Portal:** `familyMoneyCredit()` dalam `src/lib/billing.ts`; `demoFamilyPayment` meniru logik pelayan. Kewangan → Yuran keluarga: tag hijau `Kredit wang RM x`; borang Sudah bayar memaparkan kredit wang pada tajuk dan tulisan pudar = baki selepas kredit wang.
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` **190/190** (ujian PGlite baharu: RM25 bagi baki RM10 → 1 sesi kredit + RM5 kredit wang, bayaran RM5 seterusnya menghabiskannya; kosong = baki − kredit wang; `load_portal_data` memulangkan kredit wang), `test:pages` **126/126**.
+- **Belum:** commit/deploy, dan pasang Migrasi 60 di Supabase (SQL Editor). Sebelum Migrasi 60 dipasang, pelayan masih menolak amaun sedemikian; kod portal baharu serasi dengan skema lama.
 
 ## Teli kad "Perlu tindakan" ↔ Elaun tutor + muat semula senyap — 1 Januari 2027 (commit ecda435, dideploy; tiada migrasi)
 

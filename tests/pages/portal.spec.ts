@@ -1582,12 +1582,18 @@ test('Sudah bayar per family: one amount; balance first, extra becomes credit sh
   await second.getByRole('button', { name: 'Sudah bayar' }).click();
   await page.getByRole('button', { name: 'Simpan dalam demo', exact: true }).click();
   await expect(second).toContainText('Tiada baki');
-  // Lebihan yang tidak cukup untuk satu sesi ditolak.
+  // Lebihan yang tidak cukup untuk satu sesi disimpan sebagai kredit wang (migrasi 60).
   const third = page.getByRole('region', { name: 'Penjaga Contoh 4' });
   await third.getByRole('button', { name: 'Sudah bayar' }).click();
   await page.getByLabel(/Amaun diterima \(RM\)/).fill('50.00');
   await page.getByRole('button', { name: 'Simpan dalam demo', exact: true }).click();
-  await expect(page.getByText(/tidak cukup untuk satu sesi/).first()).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('memori tab');
+  await expect(page.getByText(/Lebihan RM.*Semak amaun/)).toHaveCount(0);
+  const credit = third.locator('.money-credit');
+  await expect(credit).toHaveText(/^Kredit wang RM\s?\d+\.\d{2}$/);
+  // Borang seterusnya memaparkan kredit wang pada tajuk.
+  await third.getByRole('button', { name: 'Sudah bayar' }).click();
+  await expect(page.getByRole('dialog')).toContainText('kredit wang');
 });
 test('parent portal shows the sessions paid box', async ({ page }) => {
   await page.goto('/?demo=1#/dashboard');

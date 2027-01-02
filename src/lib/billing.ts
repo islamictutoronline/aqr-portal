@@ -353,6 +353,16 @@ export function demoSessionInvoices(
   billingIndexCache.delete(next);
 }
 
+// Kredit wang keluarga (sen, migrasi 60): lebihan bayaran yang tidak cukup untuk satu sesi, dibawa ke
+// bayaran seterusnya. = jumlah (carry_out_sen - carry_in_sen) bagi bayaran disahkan penjaga itu.
+export function familyMoneyCredit(data: Dataset, guardianId: unknown) {
+  let n = 0;
+  for (const p of data.payments ?? [])
+    if (p.guardian_id === guardianId && p.status === 'verified')
+      n += Number(p.carry_out_sen || 0) - Number(p.carry_in_sen || 0);
+  return Math.max(0, n);
+}
+
 // Demo: record_family_payment — satu amaun keluarga (null = baki penuh): baki invois tertua dahulu,
 // lebihan menjadi kredit sesi bergilir antara anak.
 export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown>, id: string) {
@@ -392,12 +402,19 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
         .filter((x) => x.qty > 0),
     );
   const owed = due.reduce((n, x) => n + Math.max(0, x.value - x.amount), 0);
-  let a = payload.amount_sen == null ? owed : Number(payload.amount_sen);
-  if (!(a > 0))
+  // Migrasi 60: kredit wang terdahulu digabung dengan amaun baharu; kosong = baki ditolak kredit wang.
+  const carry = familyMoneyCredit(next, gid);
+  const total = payload.amount_sen == null ? Math.max(0, owed - carry) : Number(payload.amount_sen);
+  if (!(total > 0)) {
+    if (carry > 0 && owed > 0)
+      throw new Error(
+        `Kredit wang RM ${(carry / 100).toFixed(2)} sudah menampung baki bulan ini. Masukkan amaun jika ibu bapa membayar lebih awal.`,
+      );
     throw new Error(
       'Tiada baki untuk dibayar bulan ini. Masukkan amaun jika ibu bapa membayar lebih awal.',
     );
-  const total = a;
+  }
+  let a = total + carry;
   const pid = `${id}-pay`;
   next.payment_sessions ||= [];
   next.session_credits ||= [];
@@ -424,8 +441,7 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     const fees = kids
       .map((k) => ({ sid: k.id, fee: classFee(next, primaryClass(next, k.id), `${period}-01`) }))
       .filter((x): x is { sid: string; fee: number } => !!x.fee && x.fee > 0);
-    if (!fees.length) throw new Error('Tiada harga sesi untuk menyimpan kredit');
-    for (let progress = true; progress && a > 0;) {
+    for (let progress = fees.length > 0; progress && a > 0;) {
       progress = false;
       for (const f of fees)
         if (a >= f.fee) {
@@ -436,10 +452,7 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
           progress = true;
         }
     }
-    if (a > 0)
-      throw new Error(
-        `Lebihan RM ${(a / 100).toFixed(2)} tidak cukup untuk satu sesi (harga sesi RM ${(Math.min(...fees.map((f) => f.fee)) / 100).toFixed(2)}). Semak amaun.`,
-      );
+    // Baki yang tidak cukup untuk satu sesi kekal sebagai kredit wang keluarga.
   }
   next.payments.push({
     id: pid,
@@ -449,6 +462,8 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     amount_sen: total,
     reference: null,
     status: 'verified',
+    carry_in_sen: carry,
+    carry_out_sen: Math.max(0, a),
   });
   next.payment_sessions.push(...rows);
   for (const [sid, c] of credits)
@@ -480,7 +495,7 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     id: `${pid}-receipt`,
     payment_id: pid,
     number: `DEMO-RCT-${next.receipts.length + 1}`,
-    details: { amount_sen: total },
+    details: { amount_sen: total, carry_in_sen: carry, carry_out_sen: Math.max(0, a) },
     status: 'valid',
   });
   billingIndexCache.delete(next);

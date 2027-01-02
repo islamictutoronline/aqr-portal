@@ -98,6 +98,7 @@ import {
   classFee,
   demoFamilyPayment,
   demoSessionInvoices,
+  familyMoneyCredit,
   primaryClass,
   sessionPayStats,
 } from '@/lib/billing';
@@ -4363,7 +4364,7 @@ export function App({
         {/* Satu baris setiap keluarga: kotak sesi dibayar setiap anak + satu butang "Sudah bayar". */}
         <Card
           title={`Yuran keluarga · ${monthLabel(month)}`}
-          subtitle="Tekan Sudah bayar dan masukkan amaun yang diterima. Lebihan menjadi kredit; sesi yang dibayar tetapi belum dilaksanakan menjadi sesi ganti tutor bulan depan."
+          subtitle="Tekan Sudah bayar dan masukkan amaun yang diterima. Lebihan menjadi kredit sesi; baki yang tidak cukup untuk satu sesi disimpan sebagai kredit wang dan ditolak daripada bayaran seterusnya. Sesi yang dibayar tetapi belum dilaksanakan menjadi sesi ganti tutor bulan depan."
           action={
             academic && (
               <button
@@ -4415,6 +4416,7 @@ export function App({
               <div className="family-pay-list">
                 {families.map(({ gid, kids }) => {
                   const owed = kids.reduce((n, k) => n + childDue(k.id), 0);
+                  const money = familyMoneyCredit(visible, gid);
                   return (
                     <section className="family-pay" key={gid} aria-label={lookup('guardians', gid)}>
                       <header>
@@ -4422,6 +4424,11 @@ export function App({
                         <span className={owed ? 'family-owed due' : 'family-owed'}>
                           {owed ? `Baki ${formatMoney(owed)}` : 'Tiada baki'}
                         </span>
+                        {money > 0 && (
+                          <span className="family-owed money-credit">
+                            Kredit wang {formatMoney(money)}
+                          </span>
+                        )}
                         {finance && (
                           <button
                             className="pay-button"
@@ -4897,6 +4904,9 @@ export function App({
   const familyPaymentForm = (gid: unknown) => {
     const kids = billingKids(gid);
     const owed = kids.reduce((n, k) => n + childDue(k.id), 0);
+    // Kredit wang (migrasi 60) ditolak daripada baki; kosong = baki selepas kredit wang.
+    const money = familyMoneyCredit(visible, gid);
+    const toPay = Math.max(0, owed - money);
     const kidSummary = kids
       .map((k) => {
         const ts = rel.tutorsByStudent.get(k.id) || [];
@@ -4904,16 +4914,18 @@ export function App({
       })
       .join(', ');
     setDialog({
-      title: `Sudah bayar · ${lookup('guardians', gid)}${kidSummary ? ` · ${kidSummary}` : ''}${owed ? ` · baki ${formatMoney(owed)}` : ''}`,
+      title: `Sudah bayar · ${lookup('guardians', gid)}${kidSummary ? ` · ${kidSummary}` : ''}${owed ? ` · baki ${formatMoney(owed)}` : ''}${money ? ` · kredit wang ${formatMoney(money)}` : ''}`,
       operation: 'family_payment',
       fields: [
         {
           name: 'amount',
           // Tulisan pudar = baki sebagai nombor sahaja (tanpa RM); kosong = baki penuh.
-          label: owed ? 'Amaun diterima (RM) · kosong = baki penuh' : 'Amaun diterima (RM)',
+          label: toPay
+            ? `Amaun diterima (RM) · kosong = baki penuh${money ? ' selepas kredit wang' : ''}`
+            : 'Amaun diterima (RM)',
           type: 'money',
           optional: true,
-          placeholder: owed ? String(owed % 100 ? (owed / 100).toFixed(2) : owed / 100) : '72',
+          placeholder: toPay ? String(toPay % 100 ? (toPay / 100).toFixed(2) : toPay / 100) : '72',
         },
         {
           name: 'paid_on',

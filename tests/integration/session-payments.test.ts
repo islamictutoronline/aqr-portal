@@ -159,11 +159,76 @@ describe('Sudah bayar ikut amaun', () => {
     expect(paid.n).toBe(3);
   });
 
-  it('lebihan yang tidak cukup untuk satu sesi ditolak; tutor tidak boleh merekod bayaran', async () => {
+  it('lebihan yang tidak cukup untuk satu sesi dibawa ke hadapan sebagai kredit wang (migrasi 60)', async () => {
     const period = monthOf(5);
     const c = await enrol('Murid Amaun Ganjil');
     await record(c.cls, c.student, at(period, 2));
-    await expect(pay(c.guardian, period, 2500)).rejects.toThrow(/tidak cukup untuk satu sesi/);
+    const money = async () =>
+      Number(
+        (
+          await one<{ n: string }>(
+            "select coalesce(sum(carry_out_sen-carry_in_sen),0) n from payments where guardian_id=$1 and status='verified'",
+            [c.guardian],
+          )
+        ).n,
+      );
+    const sessions = async () =>
+      Number(
+        (
+          await one<{ n: string }>(
+            'select coalesce(sum(sessions),0) n from session_credits where student_id=$1',
+            [c.student],
+          )
+        ).n,
+      );
+    // Baki RM10; ibu bapa bayar RM25 → invois lunas, 1 sesi kredit, RM5 kredit wang.
+    await pay(c.guardian, period, 2500);
+    expect((await invoicesOf(c.guardian, period))[0].status).toBe('paid');
+    expect(await sessions()).toBe(1);
+    expect(await money()).toBe(500);
+    // Bayaran seterusnya RM5 + kredit wang RM5 = 1 sesi kredit lagi; kredit wang habis.
+    await pay(c.guardian, period, 500);
+    expect(await sessions()).toBe(2);
+    expect(await money()).toBe(0);
+    // Resit mencatat kredit wang yang digunakan.
+    const last = await one<{ details: { carry_in_sen: number; amount_sen: number } }>(
+      'select r.details from receipts r join payments p on p.id=r.payment_id where p.guardian_id=$1 order by p.created_at desc limit 1',
+      [c.guardian],
+    );
+    expect(last.details).toMatchObject({ carry_in_sen: 500, amount_sen: 500 });
+  });
+
+  it('kosong = baki penuh ditolak kredit wang; load_portal_data memulangkan kredit wang', async () => {
+    const period = monthOf(6);
+    const c = await enrol('Murid Kredit Wang');
+    await record(c.cls, c.student, at(period, 2));
+    // RM14 untuk baki RM10 → RM4 kredit wang.
+    await pay(c.guardian, period, 1400);
+    await record(c.cls, c.student, at(period, 9));
+    await record(c.cls, c.student, at(period, 16));
+    // Baki kini RM20; kosong = RM20 - RM4 = RM16 diterima.
+    await pay(c.guardian, period, null);
+    const last = await one<{ amount_sen: number; carry_in_sen: number; carry_out_sen: number }>(
+      'select amount_sen,carry_in_sen,carry_out_sen from payments where guardian_id=$1 order by created_at desc limit 1',
+      [c.guardian],
+    );
+    expect(last).toEqual({ amount_sen: 1600, carry_in_sen: 400, carry_out_sen: 0 });
+    expect((await invoicesOf(c.guardian, period)).every((i) => i.status === 'paid')).toBe(true);
+    await asUser(owner);
+    const data = await one<{ d: { payments: Record<string, unknown>[] } }>(
+      'select load_portal_data($1) d',
+      [org],
+    );
+    expect(data.d.payments.find((p) => p.guardian_id === c.guardian)).toMatchObject({
+      carry_out_sen: 400,
+      carry_in_sen: 0,
+    });
+  });
+
+  it('tutor tidak boleh merekod bayaran', async () => {
+    const period = monthOf(5);
+    const c = await enrol('Murid Tutor Bayar');
+    await record(c.cls, c.student, at(period, 2));
     await asUser(tutor);
     await expect(
       db.query('select record_family_payment($1,$2,$3)', [org, period, c.guardian]),
