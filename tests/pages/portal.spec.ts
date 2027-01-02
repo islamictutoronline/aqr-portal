@@ -791,6 +791,52 @@ test('one-tap payments: tutor allowance paid (with void kept as history) and inv
   await expect(inv.getByRole('button', { name: 'Yuran telah dibayar' })).toHaveCount(0);
   await expect(inv).toContainText('RM 0.00');
 });
+test('money edits: tutor allowance payment and allowance rate can be corrected', async ({
+  page,
+}) => {
+  await tutorClosesMonth(page);
+  const save = page.getByRole('button', { name: 'Simpan dalam demo', exact: true });
+  const firstRow = page.getByRole('row').filter({ hasText: 'Tutor Contoh 1' });
+  await firstRow.getByRole('button', { name: 'Elaun telah dibayar' }).click();
+  await save.click();
+  await expect(firstRow).toContainText('Dibayar ·');
+  await firstRow.getByRole('button', { name: /Butiran/ }).click();
+  const history = page.locator('.pay-history');
+  await history.getByRole('button', { name: 'Edit' }).click();
+  await page.getByLabel('Amaun sebenar dibayar (RM)').fill('12.34');
+  await page.getByLabel(/No. rujukan bank/).fill('BANK-BETUL');
+  await save.click();
+  await expect(history).toContainText('Dibatalkan');
+  await expect(history).toContainText('12.34');
+  await expect(history).toContainText('BANK-BETUL');
+  // Kadar elaun yang tersalah masukkan.
+  await page.locator('summary', { hasText: 'Kadar elaun mengikut program' }).click();
+  const rateRow = page.getByRole('row').filter({ hasText: 'minit' }).first();
+  await rateRow.getByRole('button', { name: 'Edit' }).click();
+  await page.getByLabel('Kadar elaun betul (RM)').fill('99.50');
+  await save.click();
+  await expect(rateRow).toContainText('99.50');
+});
+test('month lock keeps the chosen month after reopening the portal', async ({ page }) => {
+  await page.goto('/?demo=1#/dashboard');
+  const month = page.getByLabel('Bulan laporan');
+  await expect(month).toHaveValue('2026-10');
+  await month.fill('2026-09');
+  await page.getByRole('button', { name: 'Kunci bulan ini' }).click();
+  await expect(page.getByRole('button', { name: 'Buka kunci bulan' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.reload();
+  await expect(month).toHaveValue('2026-09');
+  // Tukar bulan semasa dikunci → bulan baharu dikunci.
+  await month.fill('2026-08');
+  await page.reload();
+  await expect(month).toHaveValue('2026-08');
+  await page.getByRole('button', { name: 'Buka kunci bulan' }).click();
+  await page.reload();
+  await expect(month).toHaveValue('2026-10');
+});
 test('siblings: pick existing guardian or type the same number; "Daftar adik-beradik" prefills the guardian', async ({
   page,
 }) => {

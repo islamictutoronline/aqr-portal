@@ -378,6 +378,30 @@ strong {
   padding: 0 12px;
   color: var(--slate);
 }
+.month-filter.locked {
+  border-color: #e0a100;
+  background: #fffaeb;
+}
+.month-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate);
+  cursor: pointer;
+}
+.month-lock:hover {
+  background: #f2f4f7;
+}
+.month-filter.locked .month-lock {
+  color: #b54708;
+}
 .search input,
 .month-filter input {
   border: 0;

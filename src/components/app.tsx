@@ -42,6 +42,8 @@ import {
   MessageCircle,
   MessageSquare,
   KeyRound,
+  Lock,
+  LockOpen,
 } from 'lucide-react';
 import {
   Dataset,
@@ -680,9 +682,38 @@ export function App({
           year: 'numeric',
           month: '2-digit',
         }).format(new Date());
-  const [month, setMonthState] = useState(currentKlMonth);
-  const setMonth = (value: string) =>
-    setMonthState(/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : currentKlMonth());
+  // Kunci bulan: admin yang sedang mengira bulan lepas tidak dibawa semula ke bulan semasa setiap kali
+  // portal dibuka. Bulan dikunci disimpan dalam pelayar ini sehingga kunci dibuka.
+  const MONTH_LOCK_KEY = 'aqr.month.lock.v1';
+  const validMonth = (v: unknown): v is string =>
+    typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+  const storedLock = () => {
+    try {
+      const v = localStorage.getItem(MONTH_LOCK_KEY);
+      return validMonth(v) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const [monthLocked, setMonthLocked] = useState(() => storedLock() !== null);
+  const [month, setMonthState] = useState(() => storedLock() ?? currentKlMonth());
+  const saveLock = (value: string | null) => {
+    try {
+      if (value) localStorage.setItem(MONTH_LOCK_KEY, value);
+      else localStorage.removeItem(MONTH_LOCK_KEY);
+    } catch {
+      // Pelayar menyekat storan: kunci kekal untuk tab ini sahaja.
+    }
+  };
+  const setMonth = (value: string) => {
+    const next = validMonth(value) ? value : currentKlMonth();
+    setMonthState(next);
+    if (monthLocked) saveLock(next);
+  };
+  const toggleMonthLock = () => {
+    saveLock(monthLocked ? null : month);
+    setMonthLocked(!monthLocked);
+  };
   const [reportTab, setReportTab] = useState<
     'delivery' | 'review' | 'class' | 'export' | 'certificate'
   >(
@@ -2028,6 +2059,32 @@ export function App({
           const pay = next.tutor_month_payments.find((x) => x.id === payload.pid)!;
           pay.status = 'void';
           pay.void_reason = payload.reason;
+        } else if (operation === 'edit_tutor_payment') {
+          const pay = next.tutor_month_payments.find((x) => x.id === payload.pid);
+          if (!pay || pay.status !== 'paid')
+            throw new Error('Rekod bayaran tidak ditemui atau telah dibatalkan');
+          const amount = Number(payload.amount_sen);
+          pay.status = 'void';
+          pay.void_reason = `Dibetulkan oleh admin: RM ${(Number(pay.amount_sen) / 100).toFixed(2)} → RM ${(amount / 100).toFixed(2)}`;
+          next.tutor_month_payments.push({
+            ...pay,
+            id,
+            amount_sen: amount,
+            paid_on: payload.paid_on || pay.paid_on,
+            reference: payload.payment_ref == null ? pay.reference : payload.payment_ref || null,
+            status: 'paid',
+            void_reason: null,
+            created_at: new Date().toISOString(),
+          });
+        } else if (operation === 'edit_rate') {
+          const table = payload.kind === 'fee' ? 'program_fee_rates' : 'tutor_allowance_rates';
+          const rate = (next[table] || []).find((r) => r.id === payload.rid);
+          if (!rate) throw new Error('Kadar tidak ditemui');
+          if (payload.kind === 'allowance' && !(Number(payload.amount_sen) > 0))
+            throw new Error('Kadar elaun mesti lebih daripada RM0');
+          next[table] = (next[table] || []).map((r) =>
+            r.id === payload.rid ? { ...r, amount_sen: Number(payload.amount_sen) } : r,
+          );
         } else throw new Error('Tindakan ini memerlukan sambungan sebenar');
         const committed = { ...next };
         demoData.current = committed;
@@ -2685,6 +2742,31 @@ export function App({
       ],
       transform: (v) => ({ ...v, minutes: Number(v.minutes), amount: integerSen(v.amount) }),
     });
+  // Edit kadar yang tersalah masukkan (migrasi 62). Untuk kadar baharu mulai tarikh lain, guna versi kadar.
+  const editRateForm = (kind: 'fee' | 'allowance', r: Row) => {
+    const program = String(
+      all('programs').find((p) => p.code === r.program_code)?.name || r.program_code,
+    );
+    setDialog({
+      title: `Edit ${kind === 'fee' ? 'harga sesi' : 'kadar elaun'} · ${program} · ${r.duration_minutes} minit`,
+      operation: 'edit_rate',
+      fields: [
+        {
+          name: 'amount',
+          label: kind === 'fee' ? 'Harga sesi betul (RM)' : 'Kadar elaun betul (RM)',
+          type: 'money',
+          value: (Number(r.amount_sen) / 100).toFixed(2),
+        },
+      ],
+      extra: (
+        <p className="schedule-note">
+          Pembetulan ini mengubah kadar sedia ada (mulai {dateLabel(String(r.effective_from))}).
+          Invois yang sudah dibayar tidak berubah.
+        </p>
+      ),
+      transform: (v) => ({ kind, rid: r.id, amount_sen: integerSen(String(v.amount).trim()) }),
+    });
+  };
   const currentSession = byId('class_sessions').get(selectedSession);
   const report = useMemo(() => {
     if (section !== 'reports' || (role !== 'guardian' && reportTab !== 'export')) return null;
@@ -4538,13 +4620,29 @@ export function App({
           </Card>
           <Card title="Kadar yuran" subtitle="Harga sesi untuk ibu bapa (Borang Pendaftaran AQR)">
             <Table
-              headers={['Program', 'Tempoh', 'Harga sesi']}
+              headers={['Program', 'Tempoh', 'Harga sesi', ...(finance ? [''] : [])]}
               rows={feeRates.map((r) => [
                 String(
                   all('programs').find((p) => p.code === r.program_code)?.name || r.program_code,
                 ),
                 `${r.duration_minutes} minit`,
                 formatMoney(Number(r.amount_sen)),
+                ...(finance
+                  ? [
+                      all('program_fee_rates').some((x) => x.id === r.id) ? (
+                        <button
+                          key="e"
+                          className="text-link"
+                          disabled={busy}
+                          onClick={() => editRateForm('fee', r as Row)}
+                        >
+                          Edit
+                        </button>
+                      ) : (
+                        ''
+                      ),
+                    ]
+                  : []),
               ])}
             />
           </Card>
@@ -5151,6 +5249,33 @@ export function App({
       </button>
     );
   };
+  // Edit bayaran elaun (migrasi 62): rekod lama dibatalkan dengan sebab, rekod baharu dengan nilai betul.
+  const editTutorPaymentForm = (p: Row) =>
+    setDialog({
+      title: `Edit bayaran elaun · ${lookup('staff_profiles', p.staff_id, 'display_name')} · ${monthLabel(String(p.period))}`,
+      operation: 'edit_tutor_payment',
+      fields: [
+        {
+          name: 'amount',
+          label: 'Amaun sebenar dibayar (RM)',
+          type: 'money',
+          value: (Number(p.amount_sen) / 100).toFixed(2),
+        },
+        { name: 'paid_on', label: 'Tarikh bayar', type: 'date', value: String(p.paid_on || '') },
+        {
+          name: 'payment_ref',
+          label: 'No. rujukan bank',
+          optional: true,
+          value: String(p.reference || ''),
+        },
+      ],
+      transform: (v) => ({
+        pid: p.id,
+        amount_sen: integerSen(String(v.amount).trim()),
+        paid_on: String(v.paid_on || '').trim() || null,
+        payment_ref: String(v.payment_ref ?? '').trim(),
+      }),
+    });
   // Sejarah bayaran elaun bulan ini (termasuk yang dibatalkan) sebagai rujukan.
   const tutorPaymentHistory = (tid: string) =>
     tutorPayments(tid).length ? (
@@ -5173,20 +5298,24 @@ export function App({
               </span>
             ),
             finance && p.status === 'paid' ? (
-              <button
-                key="v"
-                className="text-link danger"
-                onClick={() =>
-                  setDialog({
-                    title: 'Batal rekod bayaran elaun · rekod kekal sebagai sejarah',
-                    operation: 'void_tutor_paid',
-                    fields: [{ name: 'reason', label: 'Sebab (cth. tersilap tekan)' }],
-                    transform: (v) => ({ pid: p.id, reason: v.reason }),
-                  })
-                }
-              >
-                Batal
-              </button>
+              <div key="v" className="button-row compact">
+                <button className="text-link" onClick={() => editTutorPaymentForm(p)}>
+                  Edit
+                </button>
+                <button
+                  className="text-link danger"
+                  onClick={() =>
+                    setDialog({
+                      title: 'Batal rekod bayaran elaun · rekod kekal sebagai sejarah',
+                      operation: 'void_tutor_paid',
+                      fields: [{ name: 'reason', label: 'Sebab (cth. tersilap tekan)' }],
+                      transform: (v) => ({ pid: p.id, reason: v.reason }),
+                    })
+                  }
+                >
+                  Batal
+                </button>
+              </div>
             ) : (
               ''
             ),
@@ -5546,7 +5675,7 @@ export function App({
             }
           >
             <Table
-              headers={['Program', 'Tempoh', 'Kadar', 'Berkuat kuasa']}
+              headers={['Program', 'Tempoh', 'Kadar', 'Berkuat kuasa', ...(finance ? [''] : [])]}
               rows={all('tutor_allowance_rates')
                 .filter(
                   (r) =>
@@ -5559,6 +5688,18 @@ export function App({
                   `${r.duration_minutes} minit`,
                   formatMoney(Number(r.amount_sen)),
                   `Mulai ${dateLabel(String(r.effective_from))}`,
+                  ...(finance
+                    ? [
+                        <button
+                          key="e"
+                          className="text-link"
+                          disabled={busy}
+                          onClick={() => editRateForm('allowance', r)}
+                        >
+                          Edit
+                        </button>,
+                      ]
+                    : []),
                 ])}
             />
           </Card>
@@ -6560,7 +6701,7 @@ export function App({
                   />
                 </label>
               )}
-              <label className="month-filter">
+              <div className={monthLocked ? 'month-filter locked' : 'month-filter'}>
                 <CalendarDays size={16} aria-hidden="true" />
                 <input
                   aria-label="Bulan laporan"
@@ -6568,7 +6709,21 @@ export function App({
                   value={month}
                   onChange={(e) => setMonth(e.target.value)}
                 />
-              </label>
+                <button
+                  type="button"
+                  className="month-lock"
+                  aria-pressed={monthLocked}
+                  aria-label={monthLocked ? 'Buka kunci bulan' : 'Kunci bulan ini'}
+                  title={
+                    monthLocked
+                      ? `Bulan dikunci pada ${monthLabel(month)} — tekan untuk buka kunci`
+                      : 'Kunci bulan ini supaya tidak kembali ke bulan semasa'
+                  }
+                  onClick={toggleMonthLock}
+                >
+                  {monthLocked ? <Lock size={15} /> : <LockOpen size={15} />}
+                </button>
+              </div>
             </div>
           </div>
           {notice && (

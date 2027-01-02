@@ -303,6 +303,18 @@ const schemas = {
     payment_ref: z.string().max(120).default(''),
   }),
   void_tutor_paid: z.object({ pid: uuid, reason: z.string().trim().min(3).max(200) }),
+  // Migrasi 62: betulkan bayaran elaun tutor dan kadar yuran/elaun yang tersalah masukkan.
+  edit_tutor_payment: z.object({
+    pid: uuid,
+    amount_sen: z.number().int().positive().max(10000000),
+    paid_on: z.iso.date().nullable().default(null),
+    payment_ref: z.string().max(120).nullable().default(null),
+  }),
+  edit_rate: z.object({
+    kind: z.enum(['fee', 'allowance']),
+    rid: uuid,
+    amount_sen: z.number().int().min(0).max(10000000),
+  }),
   month_package: z.object({
     billing_period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   }),
@@ -466,6 +478,8 @@ export async function executeMutation(
         'reopen_month',
         'family_payment',
         'edit_family_payment',
+        'edit_tutor_payment',
+        'edit_rate',
         'guardian_invoice',
       ].includes(operation)
     )
@@ -485,6 +499,8 @@ export async function executeMutation(
       invoice_paid: 'mark_invoice_paid',
       family_payment: 'record_family_payment',
       edit_family_payment: 'edit_family_payment',
+      edit_tutor_payment: 'edit_tutor_payment',
+      edit_rate: 'edit_rate',
       guardian_invoice: 'generate_guardian_invoice',
       tutor_paid: 'mark_tutor_paid',
       void_tutor_paid: 'void_tutor_payment',

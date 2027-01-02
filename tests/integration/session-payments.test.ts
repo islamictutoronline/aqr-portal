@@ -362,3 +362,80 @@ describe('sesi ganti terus kepada tutor', () => {
     expect(await quota(b.cls)).toEqual({ n: 4, carry: 0 });
   });
 });
+
+// Migrasi 62: edit rekod wang lain (elaun tutor dibayar, kadar yuran, kadar elaun).
+describe('edit rekod wang', () => {
+  it('bayaran elaun tutor dibetulkan: rekod lama void dengan sebab, rekod baharu dengan amaun betul', async () => {
+    const period = monthOf(9);
+    await db.exec(`reset role;
+      insert into tutor_month_closures(organization_id,staff_id,period,sessions) values('${org}','${tutor}','${period}',4);
+      insert into tutor_month_payments(organization_id,staff_id,period,amount_sen,sessions,paid_on,reference,paid_by)
+       values('${org}','${tutor}','${period}',50000,4,current_date,'BANK-1','${owner}');`);
+    const p = await one<{ id: string }>(
+      "select id from tutor_month_payments where staff_id=$1 and period=$2 and status='paid'",
+      [tutor, period],
+    );
+    await asUser(owner);
+    await db.query('select edit_tutor_payment($1,$2,$3,null,null)', [org, p.id, 5000]);
+    const rows = (
+      await db.query<{
+        amount_sen: number;
+        status: string;
+        void_reason: string | null;
+        reference: string;
+      }>(
+        'select amount_sen,status,void_reason,reference from tutor_month_payments where staff_id=$1 and period=$2 order by created_at',
+        [tutor, period],
+      )
+    ).rows;
+    expect(rows.map((r) => [Number(r.amount_sen), r.status])).toEqual([
+      [50000, 'void'],
+      [5000, 'paid'],
+    ]);
+    expect(rows[0].void_reason).toContain('RM 500.00 → RM 50.00');
+    expect(rows[1].reference).toBe('BANK-1');
+    await asUser(tutor);
+    await expect(
+      db.query('select edit_tutor_payment($1,$2,$3,null,null)', [org, p.id, 100]),
+    ).rejects.toThrow();
+  });
+
+  it('kadar yuran dan kadar elaun yang tersalah masukkan boleh dibetulkan', async () => {
+    await asUser(owner);
+    const fee = await one<{ id: string }>(
+      "select id from program_fee_rates where program_code='IQRA' and duration_minutes=30",
+    );
+    await asUser(owner);
+    await db.query("select edit_rate($1,'fee',$2,$3)", [org, fee.id, 1200]);
+    expect(
+      Number(
+        (
+          await one<{ a: number }>('select amount_sen a from program_fee_rates where id=$1', [
+            fee.id,
+          ])
+        ).a,
+      ),
+    ).toBe(1200);
+    await db.query("select edit_rate($1,'fee',$2,$3)", [org, fee.id, 1000]);
+    await db.exec(`reset role;
+      insert into tutor_allowance_rates(organization_id,program_code,duration_minutes,amount_sen,effective_from,source,created_by)
+       values('${org}','IQRA',20,900,'2020-01-01','ujian','${owner}');`);
+    const rate = await one<{ id: string }>(
+      "select id from tutor_allowance_rates where program_code='IQRA' and duration_minutes=20",
+    );
+    await asUser(owner);
+    await db.query("select edit_rate($1,'allowance',$2,$3)", [org, rate.id, 800]);
+    expect(
+      Number(
+        (
+          await one<{ a: number }>('select amount_sen a from tutor_allowance_rates where id=$1', [
+            rate.id,
+          ])
+        ).a,
+      ),
+    ).toBe(800);
+    await expect(db.query("select edit_rate($1,'allowance',$2,0)", [org, rate.id])).rejects.toThrow(
+      /lebih daripada RM0/,
+    );
+  });
+});
