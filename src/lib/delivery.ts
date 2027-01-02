@@ -1,6 +1,6 @@
 // Penghantaran bulanan ikut keluarga: seorang penjaga bil → semua anak (adik-beradik digabung),
 // laporan bulanan setiap anak + invois penjaga untuk bulan itu, dihantar sekali melalui WhatsApp.
-import { Dataset, Row, formatMoney, invoiceBalance, monthLabel } from './core';
+import { Dataset, Row, formatMoney, invoiceBalance, klDay, monthLabel } from './core';
 import { feeRows } from './reporting';
 
 export type Family = {
@@ -10,6 +10,9 @@ export type Family = {
   invoice?: Row;
   // Sebab pakej belum lengkap (laporan belum diluluskan / invois belum dijana).
   missing: string[];
+  // Catatan setiap anak: 'stale' = laporan lapuk (bilangan kelas tidak sama dengan rekod terkini),
+  // 'empty' = tiada kelas direkod bulan ini (amaran sahaja; mungkin bercuti).
+  childNotes: Record<string, 'stale' | 'empty'>;
   sent: boolean;
 };
 
@@ -31,6 +34,17 @@ export function familyBundles(data: Dataset, month: string): Family[] {
   const activeGuardians = new Map<string, Row>();
   for (const g of data.guardians || []) {
     if (g.active !== false) activeGuardians.set(String(g.id), g);
+  }
+  // Kelas direkod setiap murid bagi bulan itu (sesi selesai) — dibanding dengan snapshot laporan.
+  const completedInMonth = new Set<unknown>();
+  for (const sess of data.class_sessions || []) {
+    if (sess.status === 'completed' && klDay(String(sess.starts_at)).slice(0, 7) === month)
+      completedInMonth.add(sess.id);
+  }
+  const recordedByStudent = new Map<unknown, number>();
+  for (const a of data.attendance || []) {
+    if (completedInMonth.has(a.session_id))
+      recordedByStudent.set(a.student_id, (recordedByStudent.get(a.student_id) || 0) + 1);
   }
   const reportByStudent = new Map<unknown, Row>();
   for (const r of data.monthly_student_reports || []) {
@@ -94,11 +108,25 @@ export function familyBundles(data: Dataset, month: string): Family[] {
     children.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)));
     const reports: Row[] = [];
     const missing: string[] = [];
+    const childNotes: Record<string, 'stale' | 'empty'> = {};
     for (const c of children) {
       const r = reportByStudent.get(c.id);
       if (r) reports.push(r);
+      const recorded = recordedByStudent.get(c.id) || 0;
       if (!r) missing.push(`Laporan ${c.full_name} belum disediakan`);
       else if (r.status !== 'approved') missing.push(`Laporan ${c.full_name} belum diluluskan`);
+      if (r) {
+        const inReport = ((r.snapshot as { attendance?: unknown[] } | null)?.attendance || [])
+          .length;
+        // Laporan disediakan sebelum tutor siap merekod kelas: kandungan lapuk, jana semula.
+        if (inReport !== recorded) {
+          childNotes[String(c.id)] = 'stale';
+          missing.push(
+            `Laporan ${c.full_name} lapuk: ${inReport} kelas dalam laporan, ${recorded} direkod — tekan Jana laporan + invois`,
+          );
+        }
+      }
+      if (!recorded && !childNotes[String(c.id)]) childNotes[String(c.id)] = 'empty';
     }
     const invoice = invoiceByGuardian.get(gid) ?? prepaidStatement(gid);
     if (!invoice) missing.push('Invois bulan ini belum dijana');
@@ -112,7 +140,7 @@ export function familyBundles(data: Dataset, month: string): Family[] {
       approved.length === children.length &&
       Boolean(invoice) &&
       approved.some((r) => sentDeliveries.has(`${String(r.id)}\0${gid}`));
-    families.push({ guardian, children, reports, invoice, missing, sent });
+    families.push({ guardian, children, reports, invoice, missing, childNotes, sent });
   }
   return families.sort((a, b) =>
     String(a.guardian.full_name).localeCompare(String(b.guardian.full_name)),

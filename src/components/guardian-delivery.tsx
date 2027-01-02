@@ -371,11 +371,14 @@ export function GuardianDelivery({
         <div className="family-tags">
           {f.children.map((c) => {
             const r = f.reports.find((x) => x.student_id === c.id);
+            const note = f.childNotes[String(c.id)];
             const [cls, txt] = !r
               ? ['muted', 'Tiada laporan']
-              : r.status === 'approved'
-                ? ['ok', 'Diluluskan']
-                : ['warn', 'Draf'];
+              : note === 'stale'
+                ? ['danger', 'Laporan lapuk — jana semula']
+                : r.status === 'approved'
+                  ? ['ok', note === 'empty' ? 'Diluluskan · tiada kelas bulan ini' : 'Diluluskan']
+                  : ['warn', note === 'empty' ? 'Draf · tiada kelas bulan ini' : 'Draf'];
             return (
               <span key={String(c.id)} className={`tag ${cls}`}>
                 <FileText size={12} aria-hidden="true" />
