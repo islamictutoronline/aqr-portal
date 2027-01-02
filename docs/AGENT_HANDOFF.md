@@ -2,7 +2,7 @@
 
 Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Betulkan bayaran yuran keluarga (Migrasi 61) — 2 Januari 2027 (commit + deploy; Migrasi 61 BELUM dipasang di Supabase)
+## Betulkan bayaran yuran keluarga (Migrasi 61) — 2 Januari 2027 (dideploy: commit 36ea567, checks 53310730076 + Pages 53310781804 success, aset index-DSNDgooB.js; Migrasi 61 BELUM dipasang di Supabase)
 
 - **Permintaan admin:** bahagian Yuran perlu boleh diedit semula kerana ada salah key-in (tangkapan skrin: Hana bt Mohd Nazman 17 sesi kredit).
 - **Migrasi 61** (`supabase/migrations/202701020061_edit_family_payment.sql`, boleh dijalankan semula, `setup-all.sql` = 61 migrasi): `private.credit_live(payment_id)`; `session_invoice_for` dan `sessions_paid` ditampal di tempat supaya kredit sesi daripada bayaran bukan `verified` diabaikan; `private.family_payment_period(pid)` (daripada `idempotency_key` `family:YYYY-MM:` atau resit); `private.reverse_payment` kini membenarkan `admin` dan mengira semula invois bulan itu bagi bayaran keluarga; baharu `public.edit_family_payment(org,pid,amount_sen,paid_on)` — balikkan (sebab "Dibetulkan oleh admin: RM x → RM y" / "Dibatalkan oleh admin (salah rekod)", resit `void`) dan rekod semula melalui `record_family_payment` dalam satu transaksi; amaun null = batalkan sahaja.
