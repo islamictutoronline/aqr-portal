@@ -2,7 +2,7 @@
 
 Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
-## Kunci bulan, Edit rekod wang (Migrasi 62) & bil keluarga prabayar — 2 Januari 2027 (dideploy d3ed753 + 44f9091; Migrasi 62 BELUM dipasang di Supabase)
+## Kunci bulan, Edit rekod wang (Migrasi 62) & bil keluarga prabayar — 2 Januari 2027 (dideploy d3ed753 + 44f9091; Migrasi 62 dipasang di Supabase oleh pengguna 2 Jan 2027)
 
 - **Kunci bulan:** butang kunci di sebelah pemilih bulan (`aria-label` "Kunci bulan ini" / "Buka kunci bulan"); bulan dikunci disimpan dalam `localStorage` `aqr.month.lock.v1` dan kekal selepas portal dibuka semula; menukar bulan semasa dikunci mengunci bulan baharu. Admin tidak lagi dibawa ke bulan semasa ketika mengira bulan lepas.
 - **Migrasi 62** (`supabase/migrations/202701020062_edit_money_records.sql`, `setup-all.sql` = 62 migrasi): `edit_tutor_payment(org,pid,amount_sen,paid_on,payment_ref)` — rekod elaun lama `void` ("Dibetulkan oleh admin: RM x → RM y"), rekod baharu `paid`; `edit_rate(org,kind 'fee'|'allowance',rid,amount_sen)` — betulkan harga sesi / kadar elaun di tempat, nilai lama dalam `audit_events` (`RATE_EDIT`); `set_rate` kini membenarkan admin. Portal: butang **Edit** dalam Rekod bayaran elaun (Butiran tutor), jadual Kadar yuran (hanya baris `program_fee_rates` sebenar) dan Kadar elaun mengikut program. Pelarasan elaun lama (`tutor_adjustments`) tiada UI, jadi tidak disentuh.
@@ -10,7 +10,7 @@ Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan ker
 - **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` **195/195**, `test:pages` **132/132** (ujian baharu kunci bulan, edit elaun & kadar, Betulkan). PDF penyata contoh diperiksa secara visual (demo).
 - **Tahun 2027:** logik penyata tidak terikat pada bulan; ujian unit baharu menganjak data demo ke Januari 2027 (kredit dibeli Dis 2026, digunakan Jan 2027 → `PRABAYAR-202701`); ujian PGlite sedia ada menggunakan bulan relatif kepada hari ini jadi turut melintasi 2026→2027. Semakan baca sahaja Jan 2027 (2 Jan): 12 murid bersesi tanpa invois — 2 ditampung kredit (kini dapat penyata), 10 kerana invois Januari belum dijana (dijana admin hujung bulan).
 - Dideploy `44f9091` (checks 53313025353, Pages 53313084249, aset `index-eIMqGCrK.js`).
-- **Belum:** pasang Migrasi 62 di Supabase (butang Edit elaun/kadar gagal sebelum itu; kunci bulan dan bil prabayar tidak memerlukan migrasi).
+- **Migrasi 62 dipasang** oleh pengguna (SQL Editor, 2 Jan 2027); semakan OpenAPI baca sahaja: `/rpc/edit_tutor_payment` dan `/rpc/edit_rate` wujud.
 
 ## Betulkan bayaran yuran keluarga (Migrasi 61) — 2 Januari 2027 (dideploy: commit 36ea567, checks 53310730076 + Pages 53310781804 success, aset index-DSNDgooB.js; Migrasi 61 dipasang di Supabase oleh pengguna 2 Jan 2027)
 
