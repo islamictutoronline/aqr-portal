@@ -2828,6 +2828,14 @@ label {
 .pay-button:hover:not(:disabled) {
   background: #dff0e7;
 }
+.pay-button.edit-pay {
+  border-color: #d0d5dd;
+  background: #fff;
+  color: #344054;
+}
+.pay-button.edit-pay:hover:not(:disabled) {
+  background: #f2f4f7;
+}
 .pay-row {
   display: flex;
   align-items: center;

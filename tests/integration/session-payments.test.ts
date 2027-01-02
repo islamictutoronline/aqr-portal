@@ -250,6 +250,68 @@ describe('Sudah bayar ikut amaun', () => {
   });
 });
 
+// Migrasi 61: betulkan bayaran yang tersalah rekod.
+describe('betulkan bayaran keluarga', () => {
+  const liveCredit = async (student: string) =>
+    Number(
+      (
+        await one<{ n: string }>(
+          `select coalesce(sum(c.sessions),0) n from session_credits c join payments p on p.id=c.payment_id
+            where c.student_id=$1 and p.status='verified'`,
+          [student],
+        )
+      ).n,
+    );
+  const lastPayment = async (guardian: string) =>
+    one<{ id: string }>(
+      "select id from payments where guardian_id=$1 and status='verified' order by created_at desc limit 1",
+      [guardian],
+    );
+
+  it('amaun tersalah taip (RM170 bagi baki RM10) dibetulkan kepada RM10: kredit sesi hilang, sejarah kekal', async () => {
+    const period = monthOf(7);
+    const c = await enrol('Murid Salah Taip');
+    await record(c.cls, c.student, at(period, 2));
+    await pay(c.guardian, period, 17000);
+    expect(await liveCredit(c.student)).toBe(16);
+    const wrong = await lastPayment(c.guardian);
+    await asUser(owner);
+    await db.query('select edit_family_payment($1,$2,$3,null)', [org, wrong.id, 1000]);
+    expect(await liveCredit(c.student)).toBe(0);
+    expect((await invoicesOf(c.guardian, period))[0].status).toBe('paid');
+    const old = await one<{ status: string; reversal_reason: string }>(
+      'select status,reversal_reason from payments where id=$1',
+      [wrong.id],
+    );
+    expect(old.status).toBe('reversed');
+    expect(old.reversal_reason).toContain('RM 170.00 → RM 10.00');
+    const fixed = await one<{ amount_sen: number }>(
+      "select amount_sen from payments where guardian_id=$1 and status='verified'",
+      [c.guardian],
+    );
+    expect(Number(fixed.amount_sen)).toBe(1000);
+  });
+
+  it('batalkan bayaran (amaun kosong): invois kembali belum dibayar dan kredit yang digunakan dikira semula', async () => {
+    const period = monthOf(8);
+    const c = await enrol('Murid Batal Bayar');
+    await pay(c.guardian, period, 3000);
+    for (const d of [2, 9]) await record(c.cls, c.student, at(period, d));
+    // Dua sesi ditampung kredit — tiada invois.
+    expect(await generate(c.guardian, period)).toEqual([]);
+    const p = await lastPayment(c.guardian);
+    await asUser(owner);
+    await db.query('select edit_family_payment($1,$2,null,null)', [org, p.id]);
+    expect(await liveCredit(c.student)).toBe(0);
+    const inv = await invoicesOf(c.guardian, period);
+    expect(inv).toEqual([{ id: expect.any(String), total: 2000, status: 'issued' }]);
+    await asUser(tutor);
+    await expect(
+      db.query('select edit_family_payment($1,$2,null,null)', [org, p.id]),
+    ).rejects.toThrow();
+  });
+});
+
 describe('kredit adik-beradik', () => {
   it('lebihan dibahagi bergilir: RM80 tanpa baki = 4 sesi kredit setiap anak', async () => {
     const period = monthOf(6);

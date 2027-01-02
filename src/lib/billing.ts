@@ -77,8 +77,11 @@ function getBillingIndex(data: Dataset): BillingIndex {
     heldByStudentMonth.set(k, (heldByStudentMonth.get(k) ?? 0) + 1);
   }
 
+  // Kredit daripada bayaran yang dibalikkan/dibetulkan tidak dikira (migrasi 61).
   const creditsByStudent = new Map<unknown, Row[]>();
-  for (const c of data.session_credits ?? []) pushTo(creditsByStudent, c.student_id, c);
+  for (const c of data.session_credits ?? [])
+    if (c.payment_id == null || verifiedPayments.has(c.payment_id))
+      pushTo(creditsByStudent, c.student_id, c);
 
   const creditUsesByStudent = new Map<unknown, Row[]>();
   for (const u of data.session_credit_uses ?? []) pushTo(creditUsesByStudent, u.student_id, u);
@@ -462,6 +465,7 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     amount_sen: total,
     reference: null,
     status: 'verified',
+    period,
     carry_in_sen: carry,
     carry_out_sen: Math.max(0, a),
   });
@@ -498,5 +502,41 @@ export function demoFamilyPayment(next: Dataset, payload: Record<string, unknown
     details: { amount_sen: total, carry_in_sen: carry, carry_out_sen: Math.max(0, a) },
     status: 'valid',
   });
+  billingIndexCache.delete(next);
+}
+
+// Demo: edit_family_payment (migrasi 61) — balikkan bayaran keluarga dan, jika amaun diberi, rekod semula.
+export function demoEditFamilyPayment(next: Dataset, payload: Record<string, unknown>, id: string) {
+  const p = next.payments.find((x) => x.id === payload.pid);
+  if (!p || p.status !== 'verified') throw new Error('Bayaran tidak ditemui atau telah dibatalkan');
+  const period = String(p.period || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
+    throw new Error('Bayaran ini bukan bayaran yuran keluarga');
+  const amount = payload.amount_sen == null ? null : Number(payload.amount_sen);
+  p.status = 'reversed';
+  p.reversal_reason =
+    amount == null
+      ? 'Dibatalkan oleh admin (salah rekod)'
+      : `Dibetulkan oleh admin: RM ${(Number(p.amount_sen) / 100).toFixed(2)} → RM ${(amount / 100).toFixed(2)}`;
+  for (const r of next.receipts) if (r.payment_id === p.id) r.status = 'void';
+  billingIndexCache.delete(next);
+  for (const al of next.payment_allocations.filter((x) => x.payment_id === p.id)) {
+    const inv = next.invoices.find((x) => x.id === al.invoice_id);
+    if (!inv) continue;
+    const paid = invoiceBalance(inv, next.payments, next.payment_allocations).paid;
+    inv.status = paid >= Number(inv.total_sen) ? 'paid' : paid > 0 ? 'partially_paid' : 'issued';
+  }
+  if (amount == null) demoSessionInvoices(next, period, `${id}-inv`, [p.guardian_id]);
+  else
+    demoFamilyPayment(
+      next,
+      {
+        billing_period: period,
+        guardian: p.guardian_id,
+        paid_on: payload.paid_on || p.paid_on,
+        amount_sen: amount,
+      },
+      id,
+    );
   billingIndexCache.delete(next);
 }

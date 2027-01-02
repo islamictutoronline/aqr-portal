@@ -1557,6 +1557,30 @@ test('extra session: beyond the monthly quota the tutor confirms a sesi tambahan
   await expect(history).toContainText('4/4 sesi · +1 tambahan');
   await expect(history.getByText('Tambahan', { exact: true })).toBeVisible();
 });
+test('Betulkan fixes a mistyped family payment and can cancel it', async ({ page }) => {
+  await page.goto('/?demo=1#/finance');
+  const family = page.getByRole('region', { name: 'Penjaga Contoh 3' });
+  const save = page.getByRole('button', { name: 'Simpan dalam demo', exact: true });
+  // Tersalah taip RM170 bagi baki RM40 → banyak sesi kredit.
+  await family.getByRole('button', { name: 'Sudah bayar' }).click();
+  await page.getByLabel(/Amaun diterima \(RM\)/).fill('170');
+  await save.click();
+  await expect(page.getByRole('status')).toContainText('memori tab');
+  const kid = family.locator('.family-pay-kid').filter({ hasText: 'Murid Contoh 03' });
+  await expect(kid.locator('.pay-cell.credit strong')).toHaveText(/^[1-9]\d*$/);
+  // Betulkan kepada RM40: kredit hilang, baki lunas.
+  await family.getByRole('button', { name: 'Betulkan' }).click();
+  await expect(page.getByLabel('Bayaran yang tersalah rekod')).toContainText('170.00');
+  await page.getByLabel(/Amaun sebenar diterima/).fill('40');
+  await save.click();
+  await expect(kid.locator('.pay-cell.credit')).toHaveCount(0);
+  await expect(family).toContainText('Tiada baki');
+  // Batalkan (amaun kosong): baki kembali.
+  await family.getByRole('button', { name: 'Betulkan' }).click();
+  await save.click();
+  await expect(family.locator('.family-owed.due')).toContainText('40.00');
+  await expect(family.getByRole('button', { name: 'Betulkan' })).toHaveCount(0);
+});
 test('Sudah bayar per family: one amount; balance first, extra becomes credit shared between children', async ({
   page,
 }) => {

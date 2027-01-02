@@ -2,6 +2,14 @@
 
 Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Betulkan bayaran yuran keluarga (Migrasi 61) — 2 Januari 2027 (commit + deploy; Migrasi 61 BELUM dipasang di Supabase)
+
+- **Permintaan admin:** bahagian Yuran perlu boleh diedit semula kerana ada salah key-in (tangkapan skrin: Hana bt Mohd Nazman 17 sesi kredit).
+- **Migrasi 61** (`supabase/migrations/202701020061_edit_family_payment.sql`, boleh dijalankan semula, `setup-all.sql` = 61 migrasi): `private.credit_live(payment_id)`; `session_invoice_for` dan `sessions_paid` ditampal di tempat supaya kredit sesi daripada bayaran bukan `verified` diabaikan; `private.family_payment_period(pid)` (daripada `idempotency_key` `family:YYYY-MM:` atau resit); `private.reverse_payment` kini membenarkan `admin` dan mengira semula invois bulan itu bagi bayaran keluarga; baharu `public.edit_family_payment(org,pid,amount_sen,paid_on)` — balikkan (sebab "Dibetulkan oleh admin: RM x → RM y" / "Dibatalkan oleh admin (salah rekod)", resit `void`) dan rekod semula melalui `record_family_payment` dalam satu transaksi; amaun null = batalkan sahaja.
+- **Portal:** butang **Betulkan** di sebelah Sudah bayar (Kewangan → Yuran keluarga; hanya jika penjaga ada bayaran disahkan): pilih bayaran (12 terbaharu), amaun sebenar (kosong = batalkan), tarikh (kosong = kekal). `billing.ts` mengabaikan kredit sesi daripada bayaran tidak disahkan; `demoEditFamilyPayment` untuk demo; mutasi `edit_family_payment` (owner/admin).
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` **192/192** (PGlite: RM170 → RM10 menghapus 16 kredit dan sejarah kekal; batal memulihkan invois 2 sesi yang ditampung kredit), `test:pages` **128/128**.
+- **Belum:** pasang Migrasi 61 di Supabase (SQL Editor). Sebelum itu butang Betulkan akan gagal (fungsi tiada di pelayan).
+
 ## Kredit wang bagi lebihan bayaran keluarga (Migrasi 60) — 2 Januari 2027 (dideploy: commit 276a9eb + e93614a, checks 53295519462 + Pages 53295519725 success, aset index-D6ZnVDFC.js; Migrasi 60 dipasang di Supabase oleh pengguna 2 Jan 2027)
 
 - **Masalah (laporan admin, tangkapan skrin):** "Sudah bayar" keluarga baki RM60 dengan amaun RM64 ditolak: "Lebihan RM4.00 tidak cukup untuk satu sesi (harga sesi RM10.00)". Admin mahu bayaran tidak terikat kepada gandaan harga sesi; lebihan dibawa ke hadapan.

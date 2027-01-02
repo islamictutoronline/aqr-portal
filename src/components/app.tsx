@@ -96,6 +96,7 @@ import {
   SessionPay,
   childOwed,
   classFee,
+  demoEditFamilyPayment,
   demoFamilyPayment,
   demoSessionInvoices,
   familyMoneyCredit,
@@ -1243,6 +1244,7 @@ export function App({
         else if (operation === 'guardian_invoice')
           demoInvoices(next, String(payload.billing_period), id, [payload.guardian]);
         else if (operation === 'family_payment') demoFamilyPayment(next, payload, id);
+        else if (operation === 'edit_family_payment') demoEditFamilyPayment(next, payload, id);
         else if (operation === 'month_package') {
           const period = String(payload.billing_period);
           next.monthly_student_reports ||= [];
@@ -4429,6 +4431,16 @@ export function App({
                             Kredit wang {formatMoney(money)}
                           </span>
                         )}
+                        {finance && familyPayments(gid).length > 0 && (
+                          <button
+                            className="pay-button edit-pay"
+                            disabled={busy}
+                            onClick={() => editFamilyPaymentForm(gid)}
+                          >
+                            <Pencil size={14} />
+                            Betulkan
+                          </button>
+                        )}
                         {finance && (
                           <button
                             className="pay-button"
@@ -4939,6 +4951,54 @@ export function App({
         guardian: gid,
         paid_on: v.paid_on,
         amount_sen: String(v.amount ?? '').trim() ? integerSen(String(v.amount).trim()) : null,
+      }),
+    });
+  };
+  // Bayaran disahkan seorang penjaga, terbaharu dahulu (untuk "Betulkan").
+  const familyPayments = (gid: unknown) =>
+    all('payments')
+      .filter((p) => p.guardian_id === gid && p.status === 'verified')
+      .sort(
+        (a, b) =>
+          String(b.paid_on).localeCompare(String(a.paid_on)) ||
+          String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')),
+      )
+      .slice(0, 12);
+  // "Betulkan" (migrasi 61): bayaran asal dibalikkan (sejarah kekal) dan direkod semula dengan amaun /
+  // tarikh yang betul; amaun kosong = batalkan bayaran itu.
+  const editFamilyPaymentForm = (gid: unknown) => {
+    const list = familyPayments(gid);
+    setDialog({
+      title: `Betulkan bayaran · ${lookup('guardians', gid)}`,
+      operation: 'edit_family_payment',
+      fields: [
+        {
+          name: 'pid',
+          label: 'Bayaran yang tersalah rekod',
+          options: list.map((p) => [
+            String(p.id),
+            `${p.paid_on ? dateLabel(String(p.paid_on)) : '—'} · ${formatMoney(Number(p.amount_sen))}`,
+          ]),
+          value: list[0] ? String(list[0].id) : '',
+        },
+        {
+          name: 'amount',
+          label: 'Amaun sebenar diterima (RM) · kosong = batalkan bayaran ini',
+          type: 'money',
+          optional: true,
+          placeholder: 'Contoh: 60',
+        },
+        {
+          name: 'paid_on',
+          label: 'Tarikh bayaran sebenar · kosong = kekalkan',
+          type: 'date',
+          optional: true,
+        },
+      ],
+      transform: (v) => ({
+        pid: v.pid,
+        amount_sen: String(v.amount ?? '').trim() ? integerSen(String(v.amount).trim()) : null,
+        paid_on: String(v.paid_on ?? '').trim() || null,
       }),
     });
   };

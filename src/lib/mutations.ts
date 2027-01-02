@@ -283,6 +283,12 @@ const schemas = {
     paid_on: z.iso.date(),
     amount_sen: z.number().int().positive().max(10000000).nullable().default(null),
   }),
+  // Betulkan bayaran keluarga (migrasi 61): amaun null = batalkan sahaja.
+  edit_family_payment: z.object({
+    pid: uuid,
+    amount_sen: z.number().int().positive().max(10000000).nullable().default(null),
+    paid_on: z.iso.date().nullable().default(null),
+  }),
   // Jana / kemas kini invois seorang penjaga sahaja.
   guardian_invoice: z.object({
     billing_period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
@@ -459,6 +465,7 @@ export async function executeMutation(
         'reopen_report',
         'reopen_month',
         'family_payment',
+        'edit_family_payment',
         'guardian_invoice',
       ].includes(operation)
     )
@@ -477,6 +484,7 @@ export async function executeMutation(
       save_guardian: 'save_student_guardian',
       invoice_paid: 'mark_invoice_paid',
       family_payment: 'record_family_payment',
+      edit_family_payment: 'edit_family_payment',
       guardian_invoice: 'generate_guardian_invoice',
       tutor_paid: 'mark_tutor_paid',
       void_tutor_paid: 'void_tutor_payment',
