@@ -86,7 +86,9 @@ describe('penghantaran sekeluarga (laporan + invois)', () => {
     d.monthly_student_reports = [];
     let g0 = familyBundles(d, '2026-10').find((f) => f.guardian.id === 'guardian-0')!;
     expect(g0.missing.some((m) => m.includes('belum disediakan'))).toBe(true);
-    const done = new Set(d.class_sessions.filter((x) => x.status === 'completed').map((x) => x.id));
+    const done = new Set<unknown>(
+      d.class_sessions.filter((x) => x.status === 'completed').map((x) => x.id),
+    );
     const recorded = (sid: unknown) =>
       d.attendance.filter((a) => a.student_id === sid && done.has(a.session_id)).length;
     // Snapshot lapuk (0 kelas sedangkan kelas sudah direkod) → belum lengkap, perlu jana semula.
