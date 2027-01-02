@@ -92,6 +92,7 @@ import {
   quotaProblem,
   quotaUsed,
   sessionLocked,
+  unrecordedSlots,
 } from '@/lib/monthly-quota';
 import { buildPayslip, payslipPdf, payslipsZip, payslipFileName } from '@/lib/payslip';
 import {
@@ -3217,6 +3218,10 @@ export function App({
           .length
       : 0;
     const tutorClosed = role === 'tutor' ? monthClosure(visible, activeTutor, month) : undefined;
+    const pendingSlots =
+      role === 'tutor'
+        ? unrecordedSlots(visible, activeTutor, rel.activeClassIdsByTutor.get(activeTutor) || [])
+        : [];
     const programStats = all('programs')
       .map((p) => {
         const classIds = new Set(
@@ -3407,6 +3412,23 @@ export function App({
                 </>
               ) : role === 'tutor' ? (
                 <>
+                  {pendingSlots.length > 0 && (
+                    <button
+                      type="button"
+                      className="attention stale"
+                      onClick={() => go('calendar/belum')}
+                    >
+                      <CircleAlert />
+                      <div>
+                        <strong>{pendingSlots.length} slot jadual lepas belum direkod</strong>
+                        <p>
+                          Rekod kelas yang berlangsung sebelum tekan Selesai. Jika kelas tidak
+                          berlangsung, biarkan — slot itu tidak dicaj dan tidak masuk laporan.
+                        </p>
+                      </div>
+                      <ChevronRight size={16} className="attention-go" />
+                    </button>
+                  )}
                   <button type="button" className="attention" onClick={() => go('calendar')}>
                     <Check />
                     <div>
@@ -4061,11 +4083,15 @@ export function App({
           ? `${names.slice(0, 2).join(', ')} +${names.length - 2}`
           : names.join(', ') || '—';
       };
+      const pending = unrecordedSlots(visible, activeTutor, mineList);
       const tabs = (
         <div className="subtabs session-tabs" role="tablist" aria-label="Paparan kehadiran">
           {[
             ['', 'Rekod kehadiran'],
             ['semua', `Semua kelas bulan ini (${recorded.length})`],
+            ...(pending.length || sub === 'belum'
+              ? [['belum', `Slot belum direkod (${pending.length})`]]
+              : []),
           ].map(([id, label]) => (
             <button
               key={id}
@@ -4079,6 +4105,34 @@ export function App({
           ))}
         </div>
       );
+      // Slot jadual lepas yang belum direkod (bulan semasa & bulan lepas yang belum Selesai).
+      if (sub === 'belum') {
+        return (
+          <>
+            {tabs}
+            <Card
+              title="Slot jadual belum direkod"
+              subtitle="Tekan Rekod jika kelas berlangsung. Jika tidak berlangsung, biarkan — slot tidak dicaj dan tidak masuk laporan."
+            >
+              {!pending.length && <Empty text="Semua slot jadual lepas sudah diuruskan." />}
+              <Table
+                headers={['Tarikh', 'Masa', 'Murid · Program', '']}
+                rows={pending.map((s) => [
+                  dateLabel(String(s.starts_at)),
+                  timeLabel(String(s.starts_at)),
+                  <span key="w" className="cell-stack">
+                    <strong>{who(s.class_id)}</strong>
+                    <small>{lookup('classes', s.class_id, 'name')}</small>
+                  </span>,
+                  <button key="o" className="text-link" onClick={() => go(`sessions/${s.id}`)}>
+                    Rekod <ChevronRight size={16} />
+                  </button>,
+                ])}
+              />
+            </Card>
+          </>
+        );
+      }
       // Senarai kelas seorang murid: lihat sahaja; ubah rekod hanya melalui Edit.
       if (sub && sub !== 'semua') {
         if (!mineSet.has(sub)) return <Empty text="Kelas tidak ditemui atau bukan kelas anda." />;

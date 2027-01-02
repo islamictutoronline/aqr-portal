@@ -141,3 +141,37 @@ export function sessionLocked(data: Dataset, session: Row) {
 export function canCloseMonth(month: string, today = klDay(new Date().toISOString())) {
   return month <= today.slice(0, 7) && today >= closeOpensOn(month);
 }
+// Slot jadual lepas yang belum direkod (masih `scheduled`) bagi seorang tutor: bulan semasa dan bulan
+// lepas yang belum ditekan Selesai sahaja. Slot pada hari kelas itu sudah direkod (masa berlainan)
+// dilangkau. Slot yang tidak direkod tidak dicaj dan tidak masuk laporan; peringatan ini supaya
+// kelas yang benar-benar berlangsung tidak terlupa direkod sebelum Selesai.
+export function unrecordedSlots(
+  data: Dataset,
+  tutorId: unknown,
+  classIds: Iterable<unknown>,
+  now = new Date(),
+): Row[] {
+  const mine = new Set(classIds);
+  const thisMonth = klDay(now.toISOString()).slice(0, 7);
+  const [y, m] = thisMonth.split('-').map(Number);
+  const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  const months = new Set([prev, thisMonth].filter((p) => !monthClosure(data, tutorId, p)));
+  const sessions = data.class_sessions || [];
+  const recordedDays = new Set(
+    sessions
+      .filter((s) => s.status === 'completed')
+      .map((s) => pairKey(s.class_id, klDay(String(s.starts_at)))),
+  );
+  return sessions
+    .filter((s) => {
+      if (s.status !== 'scheduled' || s.tutor_id !== tutorId || !mine.has(s.class_id)) return false;
+      const end = Date.parse(String(s.ends_at || s.starts_at));
+      const day = klDay(String(s.starts_at));
+      return (
+        end < now.getTime() &&
+        months.has(day.slice(0, 7)) &&
+        !recordedDays.has(pairKey(s.class_id, day))
+      );
+    })
+    .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
+}

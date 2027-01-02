@@ -197,6 +197,23 @@ test('stale reports are flagged on the dashboard and regenerated with one button
   await page.goto('/?demo=1#/dashboard');
   await expect(page.locator('button.attention.stale')).toHaveCount(0);
 });
+test('tutor dashboard reminds about past schedule slots not yet recorded', async ({ page }) => {
+  // Data demo ialah Oktober 2026: tetapkan jam pelayar kepada 20 Okt supaya slot 10 Okt sudah lepas.
+  await page.clock.setFixedTime(new Date('2026-10-20T12:00:00+08:00'));
+  await page.goto('/?demo=1#/dashboard');
+  await page.getByLabel('Pratonton peranan demo').selectOption('tutor');
+  const reminder = page.locator('button.attention.stale');
+  await expect(reminder).toContainText(/\d+ slot jadual lepas belum direkod/);
+  await reminder.click();
+  await expect(page.getByRole('tab', { name: /Slot belum direkod \(\d+\)/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByText('Slot jadual belum direkod')).toBeVisible();
+  await page.getByRole('button', { name: 'Rekod', exact: true }).first().click();
+  await expect(page).toHaveURL(/#\/sessions\/session-\d+/);
+  await expect(page.getByRole('button', { name: 'Hadir', exact: true })).toBeVisible();
+});
 test('admin generates a khatam certificate PDF from a picked student', async ({ page }) => {
   await page.goto('/?demo=1#/reports');
   await page.getByRole('tab', { name: 'Sijil khatam' }).click();

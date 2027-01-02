@@ -193,3 +193,4 @@ Ujian pelayar membuka kesemua 10 skrin modul tanpa ralat JavaScript atau overflo
 - 2 Jan 2027: audit laporan Dis 2026 — Hantar kepada ibu bapa kini menandakan laporan **lapuk** (kelas dalam snapshot ≠ kelas direkod; sekat hantar, tekan Jana laporan + invois) dan laporan **tanpa kelas** (amaran). `npm test` 196/196, `test:pages` 132/132.
 - 2 Jan 2027: butang **Jana semula semua laporan lapuk** di Hantar kepada ibu bapa + amaran "N keluarga ada laporan lapuk" di Utama → Perlu tindakan. `npm test` 196/196, `test:pages` 134/134.
 - 2 Jan 2027: keputusan pengguna — sesi `scheduled` yang tertinggal diuruskan tutor sendiri; tiada pembatalan automatik semasa Selesai.
+- 3 Jan 2027: peringatan tutor "N slot jadual lepas belum direkod" di Utama + tab Kehadiran "Slot belum direkod" (butang Rekod; tiada pembatalan automatik). `npm test` 199/199, `test:pages` 136/136.
