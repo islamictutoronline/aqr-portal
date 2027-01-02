@@ -4,6 +4,44 @@ import { familyBundles, familyMessage, invoiceDetails, whatsappUrl } from '../..
 import { feeRows } from '../../src/lib/reporting';
 
 describe('penghantaran sekeluarga (laporan + invois)', () => {
+  it('tahun 2027: kredit dibeli Disember 2026, digunakan Januari 2027 → penyata prabayar Januari', () => {
+    // Data demo Oktober 2026 dianjak ke Januari 2027 (melintasi pergantian tahun).
+    const d = JSON.parse(JSON.stringify(demoData()).replaceAll('2026-10', '2027-01'));
+    const month = '2027-01';
+    const rows = feeRows(d, month).filter((f) => f.guardianId && f.sessions && f.rate_sen !== null);
+    expect(rows.length).toBeGreaterThan(0);
+    const gid = rows[0].guardianId!;
+    d.invoices = d.invoices.filter(
+      (i: { guardian_id: unknown; period: unknown }) =>
+        !(i.guardian_id === gid && i.period === month),
+    );
+    const mine = rows.filter((f) => f.guardianId === gid);
+    d.session_credits = mine.map((f, k) => ({
+      id: `credit-${k}`,
+      guardian_id: gid,
+      student_id: f.studentId,
+      period: '2026-12',
+      sessions: f.sessions,
+      unit_price_sen: f.rate_sen,
+      payment_id: null,
+    }));
+    d.session_credit_uses = mine.map((f, k) => ({
+      id: `use-${k}`,
+      guardian_id: gid,
+      student_id: f.studentId,
+      period: month,
+      sessions: f.sessions,
+    }));
+    const fam = familyBundles(d, month).find((f) => String(f.guardian.id) === gid)!;
+    expect(fam.invoice?.prepaid).toBe(true);
+    expect(fam.invoice?.number).toBe('PRABAYAR-202701');
+    expect(fam.missing.some((m) => m.includes('Invois'))).toBe(false);
+    expect(familyMessage(fam, month, d)).toContain('Januari 2027');
+    // Kredit Disember tidak dikira sebagai penggunaan Disember.
+    expect(
+      familyBundles(d, '2026-12').find((f) => String(f.guardian.id) === gid)?.invoice,
+    ).toBeUndefined();
+  });
   it('keluarga prabayar (semua sesi ditampung kredit) mendapat penyata sesi, bukan "invois belum dijana"', () => {
     const d = demoData();
     const month = '2026-10';
