@@ -164,6 +164,39 @@ test('delivery marks tutors who have not pressed Selesai in red', async ({ page 
   await expect(group.locator('summary .tag.danger')).toHaveText('Belum tekan Selesai');
   await expect(group.locator('.tutor-group-name')).toHaveCSS('color', 'rgb(180, 35, 24)');
 });
+test('stale reports are flagged on the dashboard and regenerated with one button', async ({
+  page,
+}) => {
+  await page.goto('/?demo=1#/reports');
+  await page.getByLabel('Bulan laporan').fill('2026-10');
+  await page.getByRole('tab', { name: 'Semak & lulus laporan' }).click();
+  await page.getByRole('button', { name: 'Sediakan draf bulanan' }).click();
+  for (const summary of await page.locator('.monthly-reports .tutor-group > summary').all())
+    await summary.click();
+  for (const approve of await page.getByRole('button', { name: /Luluskan semua draf/ }).all())
+    if (await approve.isEnabled()) await approve.click();
+  await page.getByRole('tab', { name: 'Hantar kepada ibu bapa' }).click();
+  await expect(page.locator('.stale-banner')).toHaveCount(0);
+  // Kelas direkod selepas laporan diluluskan → laporan lapuk.
+  await page.goto('/?demo=1#/sessions/session-12');
+  await page.getByRole('button', { name: 'Hadir', exact: true }).click();
+  await page.getByLabel("Jilid Iqra'").selectOption('2');
+  await page.getByLabel('Muka surat').fill('5');
+  await page.getByRole('button', { name: /Simpan (kehadiran|perubahan)/ }).click();
+  await expect(page.locator('.save-notice')).toContainText('memori tab');
+  // Admin nampak amaran di Utama tanpa perlu diberitahu.
+  await page.goto('/?demo=1#/dashboard');
+  const alert = page.locator('button.attention.stale');
+  await expect(alert).toContainText(/\d+ keluarga ada laporan lapuk/);
+  await alert.click();
+  const banner = page.locator('.stale-banner');
+  await expect(banner).toContainText(/\d+ keluarga ada laporan lapuk/);
+  await banner.getByRole('button', { name: 'Jana semula semua laporan lapuk' }).click();
+  await expect(banner).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('.family-delivery [role=status]')).toContainText('PDF');
+  await page.goto('/?demo=1#/dashboard');
+  await expect(page.locator('button.attention.stale')).toHaveCount(0);
+});
 test('admin generates a khatam certificate PDF from a picked student', async ({ page }) => {
   await page.goto('/?demo=1#/reports');
   await page.getByRole('tab', { name: 'Sijil khatam' }).click();

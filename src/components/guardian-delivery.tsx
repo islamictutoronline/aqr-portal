@@ -1,6 +1,7 @@
 'use client';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CircleAlert,
   Download,
   FileArchive,
   FileText,
@@ -284,6 +285,12 @@ export function GuardianDelivery({
     );
   }
 
+  // Keluarga yang laporannya lapuk (kelas direkod selepas laporan dijana) — satu butang jana semula semua.
+  const staleFamilies = useMemo(
+    () => families.filter((f) => Object.values(f.childNotes).includes('stale')),
+    [families],
+  );
+  const staleSent = staleFamilies.filter((f) => f.sent).length;
   const stateOf = (f: Family) => (f.sent ? 'sent' : f.missing.length ? 'missing' : 'ready');
   const counts = useMemo(
     () => ({
@@ -519,6 +526,28 @@ export function GuardianDelivery({
           ))}
         </div>
       </div>
+      {staleFamilies.length > 0 && onGenerateFamilies && (
+        <div className="stale-banner" role="alert">
+          <CircleAlert size={20} aria-hidden="true" />
+          <div className="grow">
+            <strong>{staleFamilies.length} keluarga ada laporan lapuk</strong>
+            <p>
+              Kelas direkod selepas laporan dijana, jadi laporan tidak sama dengan rekod kelas. Jana
+              semula sebelum dihantar.
+              {staleSent > 0 &&
+                ` ${staleSent} daripadanya sudah dihantar — hantar semula PDF baharu kepada ibu bapa.`}
+            </p>
+          </div>
+          <button
+            className="primary"
+            disabled={!!busy || saving}
+            onClick={() => void generate('stale', staleFamilies)}
+          >
+            <RefreshCw size={16} />
+            {busy === 'stale' ? 'Menjana…' : 'Jana semula semua laporan lapuk'}
+          </button>
+        </div>
+      )}
       {message && <p role="status">{message}</p>}
       {!families.length && (
         <p className="muted">Belum ada penjaga bil. Tutor mengisi penjaga semasa daftar murid.</p>

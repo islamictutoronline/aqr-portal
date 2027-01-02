@@ -594,6 +594,39 @@ button.attention {
   color: inherit;
   cursor: pointer;
 }
+button.attention.stale > svg {
+  color: #b42318;
+}
+button.attention.stale strong {
+  color: #b42318;
+}
+.stale-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #fecdca;
+  border-radius: 12px;
+  background: #fef3f2;
+  color: #7a271a;
+}
+.stale-banner > svg {
+  color: #b42318;
+  flex-shrink: 0;
+}
+.stale-banner p {
+  font-size: 13px;
+  margin-top: 2px;
+}
+@media (max-width: 640px) {
+  .stale-banner {
+    flex-wrap: wrap;
+  }
+  .stale-banner button {
+    width: 100%;
+  }
+}
 button.attention:hover {
   background: #edf7f0;
 }

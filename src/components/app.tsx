@@ -9,7 +9,7 @@ import {
   assetUrl,
 } from '@/lib/transport';
 import { GuardianDelivery } from './guardian-delivery';
-import { whatsappUrl } from '@/lib/delivery';
+import { familyBundles, whatsappUrl } from '@/lib/delivery';
 import { MonthlyReports, TutorApplications } from './monthly-reports';
 import {
   LayoutDashboard,
@@ -3211,6 +3211,11 @@ export function App({
       else monthPay.notClosed++;
     }
     const pendingApps = all('tutor_applications').filter((a) => a.status === 'pending').length;
+    // Laporan lapuk: kelas direkod selepas laporan dijana — admin perlu jana semula sebelum dihantar.
+    const staleFamilies = academic
+      ? familyBundles(visible, month).filter((f) => Object.values(f.childNotes).includes('stale'))
+          .length
+      : 0;
     const tutorClosed = role === 'tutor' ? monthClosure(visible, activeTutor, month) : undefined;
     const programStats = all('programs')
       .map((p) => {
@@ -3332,6 +3337,26 @@ export function App({
             <div className="attention-items">
               {academic ? (
                 <>
+                  {staleFamilies > 0 && (
+                    <button
+                      type="button"
+                      className="attention stale"
+                      onClick={() => {
+                        setReportTab('delivery');
+                        go('reports');
+                      }}
+                    >
+                      <CircleAlert />
+                      <div>
+                        <strong>{staleFamilies} keluarga ada laporan lapuk</strong>
+                        <p>
+                          Kelas direkod selepas laporan dijana. Buka dan tekan &ldquo;Jana semula
+                          semua laporan lapuk&rdquo;.
+                        </p>
+                      </div>
+                      <ChevronRight size={16} className="attention-go" />
+                    </button>
+                  )}
                   <button type="button" className="attention" onClick={() => go('allowance')}>
                     <Clock />
                     <div>
