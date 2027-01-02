@@ -1389,8 +1389,12 @@ test('assessment sections allow several choices and the parent comment follows e
   await page.getByRole('button', { name: /Simpan (kehadiran|perubahan)/ }).click();
   await expect(page.getByRole('status')).toContainText('memori tab');
   // Pilihan yang disimpan dimuat semula apabila sesi dibuka semula.
+  // Tunggu setiap halaman sesi siap sebelum beralih (CI perlahan boleh melangkau render sesi-14).
   await page.goto('/?demo=1#/sessions/session-14');
+  await expect(page).toHaveURL(/session-14$/);
+  await expect(page.getByRole('button', { name: 'Hadir', exact: true })).toBeVisible();
   await page.goto('/?demo=1#/sessions/session-13');
+  await expect(page).toHaveURL(/session-13$/);
   await expect(section(/Penglibatan/).locator('button[aria-pressed="true"]')).toHaveCount(2);
   await expect(section(/Penguasaan/).locator('button[aria-pressed="true"]')).toHaveCount(1);
 });
