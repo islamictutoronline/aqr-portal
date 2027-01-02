@@ -1,6 +1,7 @@
 // Penghantaran bulanan ikut keluarga: seorang penjaga bil → semua anak (adik-beradik digabung),
 // laporan bulanan setiap anak + invois penjaga untuk bulan itu, dihantar sekali melalui WhatsApp.
 import { Dataset, Row, formatMoney, invoiceBalance, monthLabel } from './core';
+import { feeRows } from './reporting';
 
 export type Family = {
   guardian: Row;
@@ -43,6 +44,43 @@ export function familyBundles(data: Dataset, month: string): Family[] {
     const gid = String(i.guardian_id);
     if (!invoiceByGuardian.has(gid)) invoiceByGuardian.set(gid, i);
   }
+  // Keluarga prabayar: semua sesi bulan itu ditampung kredit sesi, jadi tiada invois dijana. Penyata
+  // sesi (harga × sesi, ditampung kredit, baki RM0) menggantikan invois dalam pakej keluarga.
+  const creditUsed = new Map<unknown, number>();
+  for (const u of data.session_credit_uses || []) {
+    if (u.period === month)
+      creditUsed.set(u.student_id, (creditUsed.get(u.student_id) || 0) + Number(u.sessions || 0));
+  }
+  const feesByGuardian = new Map<string, ReturnType<typeof feeRows>>();
+  for (const f of feeRows(data, month)) {
+    if (!f.guardianId || !f.sessions || f.rate_sen === null) continue;
+    const list = feesByGuardian.get(f.guardianId);
+    if (list) list.push(f);
+    else feesByGuardian.set(f.guardianId, [f]);
+  }
+  const prepaidStatement = (gid: string): Row | undefined => {
+    const rows = feesByGuardian.get(gid);
+    if (!rows?.length) return undefined;
+    const held = new Map<string, number>();
+    for (const f of rows) held.set(f.studentId, (held.get(f.studentId) || 0) + f.sessions);
+    for (const [sid, n] of held) if ((creditUsed.get(sid) || 0) < n) return undefined;
+    const items = rows.map((f) => ({
+      description: `${f.student} · ${f.program} (${f.minutes} minit) · ditampung kredit prabayar`,
+      quantity: f.sessions,
+      unit_price_sen: Number(f.rate_sen),
+      total_sen: f.sessions * Number(f.rate_sen),
+    }));
+    return {
+      id: `prepaid:${gid}:${month}`,
+      number: `PRABAYAR-${month.replace('-', '')}`,
+      guardian_id: gid,
+      period: month,
+      status: 'paid',
+      total_sen: items.reduce((n, x) => n + x.total_sen, 0),
+      prepaid: true,
+      items,
+    };
+  };
   const sentDeliveries = new Set<string>();
   for (const d of data.report_deliveries || []) {
     if (['sent', 'acknowledged'].includes(String(d.status))) {
@@ -62,7 +100,7 @@ export function familyBundles(data: Dataset, month: string): Family[] {
       if (!r) missing.push(`Laporan ${c.full_name} belum disediakan`);
       else if (r.status !== 'approved') missing.push(`Laporan ${c.full_name} belum diluluskan`);
     }
-    const invoice = invoiceByGuardian.get(gid);
+    const invoice = invoiceByGuardian.get(gid) ?? prepaidStatement(gid);
     if (!invoice) missing.push('Invois bulan ini belum dijana');
     if (!guardian.phone) missing.push('Tiada no. WhatsApp penjaga');
     const approved = reports.filter((r) => r.status === 'approved');
@@ -100,7 +138,11 @@ export function familyMessage(
     `Bersama ini kami kongsikan dokumen bulan ${monthLabel(month)}:`,
     `• Laporan pembelajaran ${names}`,
   ];
-  if (family.invoice) {
+  if (family.invoice?.prepaid) {
+    lines.push(
+      `• Penyata sesi ${String(family.invoice.number)} · ditampung kredit prabayar · baki ${formatMoney(0)}`,
+    );
+  } else if (family.invoice) {
     const balance =
       outstandingSen ??
       invoiceBalance(family.invoice, data.payments || [], data.payment_allocations || [])
@@ -120,11 +162,49 @@ export const whatsappUrl = (phone: unknown, text = '') =>
 export function invoiceDetails(data: Dataset, invoice: Row) {
   const g = (data.guardians || []).find((x) => x.id === invoice.guardian_id);
   const o = (data.organizations || [])[0] || {};
+  // Penyata prabayar: butiran sudah dikira; semuanya ditampung kredit (baki RM0).
+  if (invoice.prepaid)
+    return {
+      guardian: g ? String(g.full_name) : '',
+      items: invoice.items as {
+        description: string;
+        quantity: number;
+        unit_price_sen: number;
+        total_sen: number;
+      }[],
+      paid_sen: Number(invoice.total_sen),
+      org: { phone: o.phone ? String(o.phone) : '', address: o.address ? String(o.address) : '' },
+    };
+  // Sesi anak yang ditampung kredit prabayar tidak masuk invois; disenaraikan (RM0) supaya sesi
+  // setiap anak kelihatan dalam bil keluarga.
+  const own = (data.invoice_items || []).filter((x) => x.invoice_id === invoice.id);
+  const used = new Map<string, number>();
+  for (const u of data.session_credit_uses || [])
+    if (u.period === invoice.period && u.guardian_id === invoice.guardian_id)
+      used.set(
+        String(u.student_id),
+        (used.get(String(u.student_id)) || 0) + Number(u.sessions || 0),
+      );
+  const covered = invoice.period
+    ? feeRows(data, String(invoice.period))
+        .filter(
+          (f) =>
+            f.guardianId === String(invoice.guardian_id) &&
+            f.sessions > 0 &&
+            f.rate_sen !== null &&
+            (used.get(f.studentId) || 0) > 0,
+        )
+        .map((f) => ({
+          description: `${f.student} · ${f.program} (${f.minutes} minit) · ditampung kredit prabayar`,
+          quantity: Math.min(f.sessions, used.get(f.studentId) || 0),
+          unit_price_sen: Number(f.rate_sen),
+          total_sen: 0,
+        }))
+    : [];
   return {
     guardian: g ? String(g.full_name) : '',
-    items: (data.invoice_items || [])
-      .filter((x) => x.invoice_id === invoice.id)
-      .map((x) => ({
+    items: [
+      ...own.map((x) => ({
         description: String(x.description),
         quantity: Number(x.quantity),
         unit_price_sen: Number(x.unit_price_sen),
@@ -132,6 +212,8 @@ export function invoiceDetails(data: Dataset, invoice: Row) {
           Number(x.total_sen) ||
           Number(x.quantity) * Number(x.unit_price_sen) - Number(x.discount_sen || 0),
       })),
+      ...covered,
+    ],
     paid_sen: invoiceBalance(invoice, data.payments || [], data.payment_allocations || []).paid,
     org: { phone: o.phone ? String(o.phone) : '', address: o.address ? String(o.address) : '' },
   };

@@ -2,6 +2,14 @@
 
 Kemas kini: 2 Januari 2027 (Asia/Kuala_Lumpur). Fail ini ialah rekod keadaan kerja, bukan bukti sistem sudah sedia produksi. Semak keadaan fail dan perkhidmatan semasa sebelum menyambung.
 
+## Kunci bulan, Edit rekod wang (Migrasi 62) & bil keluarga prabayar — 2 Januari 2027 (commit d3ed753 + seterusnya; Migrasi 62 BELUM dipasang di Supabase)
+
+- **Kunci bulan:** butang kunci di sebelah pemilih bulan (`aria-label` "Kunci bulan ini" / "Buka kunci bulan"); bulan dikunci disimpan dalam `localStorage` `aqr.month.lock.v1` dan kekal selepas portal dibuka semula; menukar bulan semasa dikunci mengunci bulan baharu. Admin tidak lagi dibawa ke bulan semasa ketika mengira bulan lepas.
+- **Migrasi 62** (`supabase/migrations/202701020062_edit_money_records.sql`, `setup-all.sql` = 62 migrasi): `edit_tutor_payment(org,pid,amount_sen,paid_on,payment_ref)` — rekod elaun lama `void` ("Dibetulkan oleh admin: RM x → RM y"), rekod baharu `paid`; `edit_rate(org,kind 'fee'|'allowance',rid,amount_sen)` — betulkan harga sesi / kadar elaun di tempat, nilai lama dalam `audit_events` (`RATE_EDIT`); `set_rate` kini membenarkan admin. Portal: butang **Edit** dalam Rekod bayaran elaun (Butiran tutor), jadual Kadar yuran (hanya baris `program_fee_rates` sebenar) dan Kadar elaun mengikut program. Pelarasan elaun lama (`tutor_adjustments`) tiada UI, jadi tidak disentuh.
+- **Bil tiada dalam PDF Laporan & Invois (laporan admin; contoh En Faris Dis 2026):** semakan baca sahaja Dis 2026 — 13 keluarga / 16 murid ada sesi tanpa invois; **semuanya prabayar** (sesi ditampung `session_credit_uses`), jadi `session_invoice_for` memang tidak menjana invois dan `familyBundles` menandakan "Invois bulan ini belum dijana". Kini `familyBundles` membina **penyata prabayar** (`PRABAYAR-YYYYMM`, `prepaid: true`, sesi × harga daripada `feeRows`, status paid, baki RM0) apabila semua sesi keluarga ditampung kredit; `invoiceDetails` memulangkan butiran penyata dan, bagi invois sebenar, menyenaraikan sesi yang ditampung kredit sebagai baris RM0; mesej WhatsApp "Penyata sesi … ditampung kredit prabayar · baki RM 0.00"; tag "Prabayar · RM x ditampung kredit".
+- **Bukti setempat:** `format:check`, `typecheck`, `lint`, `npm test` **195/195**, `test:pages` **132/132** (ujian baharu kunci bulan, edit elaun & kadar, Betulkan). PDF penyata contoh diperiksa secara visual (demo).
+- **Belum:** pasang Migrasi 62 di Supabase (butang Edit elaun/kadar gagal sebelum itu; kunci bulan dan bil prabayar tidak memerlukan migrasi).
+
 ## Betulkan bayaran yuran keluarga (Migrasi 61) — 2 Januari 2027 (dideploy: commit 36ea567, checks 53310730076 + Pages 53310781804 success, aset index-DSNDgooB.js; Migrasi 61 dipasang di Supabase oleh pengguna 2 Jan 2027)
 
 - **Permintaan admin:** bahagian Yuran perlu boleh diedit semula kerana ada salah key-in (tangkapan skrin: Hana bt Mohd Nazman 17 sesi kredit).

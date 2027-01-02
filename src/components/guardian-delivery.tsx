@@ -384,9 +384,11 @@ export function GuardianDelivery({
             );
           })}
           <span className={`tag ${f.invoice ? 'ok' : 'muted'}`}>
-            {f.invoice
-              ? `Invois ${String(f.invoice.number)} · ${formatMoney(Number(f.invoice.total_sen))}`
-              : 'Invois belum dijana'}
+            {f.invoice?.prepaid
+              ? `Prabayar · ${formatMoney(Number(f.invoice.total_sen))} ditampung kredit`
+              : f.invoice
+                ? `Invois ${String(f.invoice.number)} · ${formatMoney(Number(f.invoice.total_sen))}`
+                : 'Invois belum dijana'}
           </span>
         </div>
         <span className={`badge ${tone}`}>{label}</span>

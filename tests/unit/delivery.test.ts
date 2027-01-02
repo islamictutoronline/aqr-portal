@@ -1,8 +1,37 @@
 import { describe, it, expect } from 'vitest';
 import { demoData } from '../../src/lib/demo';
-import { familyBundles, familyMessage, whatsappUrl } from '../../src/lib/delivery';
+import { familyBundles, familyMessage, invoiceDetails, whatsappUrl } from '../../src/lib/delivery';
+import { feeRows } from '../../src/lib/reporting';
 
 describe('penghantaran sekeluarga (laporan + invois)', () => {
+  it('keluarga prabayar (semua sesi ditampung kredit) mendapat penyata sesi, bukan "invois belum dijana"', () => {
+    const d = demoData();
+    const month = '2026-10';
+    const rows = feeRows(d, month).filter((f) => f.guardianId && f.sessions && f.rate_sen !== null);
+    const gid = rows[0].guardianId!;
+    // Tiada invois bulan itu; semua sesi anak ditampung kredit sesi.
+    d.invoices = d.invoices.filter((i) => !(i.guardian_id === gid && i.period === month));
+    d.session_credit_uses = rows
+      .filter((f) => f.guardianId === gid)
+      .map((f, k) => ({
+        id: `use-${k}`,
+        guardian_id: gid,
+        student_id: f.studentId,
+        period: month,
+        sessions: f.sessions,
+      }));
+    const fam = familyBundles(d, month).find((f) => String(f.guardian.id) === gid)!;
+    expect(fam.invoice?.prepaid).toBe(true);
+    expect(fam.missing.some((m) => m.includes('Invois'))).toBe(false);
+    const details = invoiceDetails(d, fam.invoice!);
+    expect(details.items.length).toBeGreaterThan(0);
+    expect(details.paid_sen).toBe(Number(fam.invoice!.total_sen));
+    expect(familyMessage(fam, month, d)).toContain('ditampung kredit prabayar · baki RM');
+    // Kredit tidak cukup → kekal "Invois belum dijana".
+    d.session_credit_uses = [];
+    const again = familyBundles(d, month).find((f) => String(f.guardian.id) === gid)!;
+    expect(again.invoice).toBeUndefined();
+  });
   it('menggabungkan adik-beradik di bawah penjaga bil yang sama', () => {
     const d = demoData();
     const families = familyBundles(d, '2026-10');
